@@ -48,6 +48,19 @@ internal static class Program
             var github = Find<Button>(window, "GitHubGitExtensions");
             var azure = Find<Button>(window, "AzureGitExtensions");
             Check(github.Visibility == Visibility.Visible && azure.Visibility == Visibility.Visible, "Both Git Extensions buttons visible with existing executable");
+            var pull = Find<Button>(window, "GitHubPullButton");
+            Check(pull.IsEnabled && pull.Content is System.Windows.Shapes.Path && pull.Width == 34,
+                "GitHub Pull is an enabled compact icon button");
+            Check(window.FindName("AzurePullButton") == null, "No Azure pull button");
+            foreach (string name in new[] { "GitHubBrowseButton", "GitHubOpenButton", "GitHubGitExtensions",
+                "AzureBrowseButton", "AzureOpenButton", "AzureGitExtensions", "GitHubPullButton" })
+            {
+                var button = Find<Button>(window, name);
+                Check(button.Content is System.Windows.Shapes.Path { Data: not null } &&
+                    button.Width == 34 && button.ToolTip is string tip && !string.IsNullOrWhiteSpace(tip) &&
+                    !string.IsNullOrWhiteSpace(System.Windows.Automation.AutomationProperties.GetName(button)),
+                    name + " is a compact accessible icon button");
+            }
 
             var size = new Size(1260, 780);
             var layout = (FrameworkElement)window.Content;
@@ -104,7 +117,13 @@ internal static class Program
             var unavailable = new MainWindow(store);
             Check(Find<Button>(unavailable, "GitHubGitExtensions").Visibility == Visibility.Collapsed &&
                 Find<Button>(unavailable, "AzureGitExtensions").Visibility == Visibility.Collapsed, "Missing executable hides both buttons");
+            Check(Find<Button>(unavailable, "GitHubPullButton").IsEnabled, "Pull does not require Git Extensions");
             unavailable.Close();
+
+            var emptyStore = new LocalStore(Path.Combine(root, "empty-store"));
+            var empty = new MainWindow(emptyStore);
+            Check(!Find<Button>(empty, "GitHubPullButton").IsEnabled, "Pull is disabled without a repository path");
+            empty.Close();
 
             settings.DarkTheme = true;
             store.SaveSettings(settings);
