@@ -1,4 +1,6 @@
 using System.IO;
+using System.Diagnostics;
+using System.Windows.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -26,7 +28,9 @@ internal static class Program
             File.WriteAllBytes(git, Array.Empty<byte>()); // Only validate launch metadata; never run the fixture.
             string repository = Path.Combine(root, "repository with spaces");
             Directory.CreateDirectory(repository);
-            var profile = new ProjectProfile { Name = "UI test", GitHubPath = repository, AzurePath = repository };
+            string azureRepository = Path.Combine(root, "azure repository");
+            Directory.CreateDirectory(azureRepository);
+            var profile = new ProjectProfile { Name = "UI test", GitHubPath = repository, AzurePath = azureRepository };
             var settings = new AppSettings { Profiles = new() { profile }, LastProfileId = profile.Id, GitExtensionsPath = git };
             store.SaveSettings(settings);
 
@@ -51,9 +55,13 @@ internal static class Program
             var pull = Find<Button>(window, "GitHubPullButton");
             Check(pull.IsEnabled && pull.Content is System.Windows.Shapes.Path && pull.Width == 34,
                 "GitHub Pull is an enabled compact icon button");
-            Check(window.FindName("AzurePullButton") == null, "No Azure pull button");
+            var pullAndSync = Find<Button>(window, "GitHubPullAndSyncButton");
+            Check(pullAndSync.IsEnabled && pullAndSync.Content is System.Windows.Shapes.Path && pullAndSync.Width == 34,
+                "Pull & Sync is an enabled compact icon button");
+            Check(window.FindName("AzurePullButton") == null && window.FindName("AzurePullAndSyncButton") == null,
+                "No Azure pull or Pull & Sync button");
             foreach (string name in new[] { "GitHubBrowseButton", "GitHubOpenButton", "GitHubGitExtensions",
-                "AzureBrowseButton", "AzureOpenButton", "AzureGitExtensions", "GitHubPullButton" })
+                "AzureBrowseButton", "AzureOpenButton", "AzureGitExtensions", "GitHubPullButton", "GitHubPullAndSyncButton" })
             {
                 var button = Find<Button>(window, name);
                 Check(button.Content is System.Windows.Shapes.Path { Data: not null } &&
@@ -117,12 +125,14 @@ internal static class Program
             var unavailable = new MainWindow(store);
             Check(Find<Button>(unavailable, "GitHubGitExtensions").Visibility == Visibility.Collapsed &&
                 Find<Button>(unavailable, "AzureGitExtensions").Visibility == Visibility.Collapsed, "Missing executable hides both buttons");
-            Check(Find<Button>(unavailable, "GitHubPullButton").IsEnabled, "Pull does not require Git Extensions");
+            Check(Find<Button>(unavailable, "GitHubPullButton").IsEnabled &&
+                Find<Button>(unavailable, "GitHubPullAndSyncButton").IsEnabled, "Pull actions do not require Git Extensions");
             unavailable.Close();
 
             var emptyStore = new LocalStore(Path.Combine(root, "empty-store"));
             var empty = new MainWindow(emptyStore);
-            Check(!Find<Button>(empty, "GitHubPullButton").IsEnabled, "Pull is disabled without a repository path");
+            Check(!Find<Button>(empty, "GitHubPullButton").IsEnabled &&
+                !Find<Button>(empty, "GitHubPullAndSyncButton").IsEnabled, "Pull actions are disabled without repository paths");
             empty.Close();
 
             settings.DarkTheme = true;
@@ -130,13 +140,132 @@ internal static class Program
             var restored = new MainWindow(store);
             Check(((SolidColorBrush)restored.Background).Color == dark, "Saved dark theme restored at startup");
             restored.Close();
+            TestPullAndSync(root);
             Console.WriteLine("All WPF smoke checks passed.");
         }
         finally
         {
             app.Shutdown();
+            // Git for Windows marks some fixture files as read-only.
+            foreach (string file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
+            {
+                var attributes = File.GetAttributes(file);
+                if ((attributes & FileAttributes.ReadOnly) != 0)
+                    File.SetAttributes(file, attributes & ~FileAttributes.ReadOnly);
+            }
             Directory.Delete(root, true);
         }
+    }
+
+
+    private static void TestPullAndSync(string root)
+    {
+        string remote = Path.Combine(root, "pull sync remote");
+        string github = Path.Combine(root, "pull sync github");
+        string azure = Path.Combine(root, "pull sync azure");
+        Directory.CreateDirectory(Path.Combine(remote, "src"));
+        Git(remote, "init", "-b", "main");
+        Git(remote, "config", "user.email", "test@example.invalid");
+        Git(remote, "config", "user.name", "Test");
+        Git(remote, "config", "core.autocrlf", "false");
+        File.WriteAllText(Path.Combine(remote, "src", "shared.cs"), "original");
+        Git(remote, "add", ".");
+        Git(remote, "commit", "-m", "initial");
+        Git(root, "clone", remote, github);
+        Git(root, "clone", remote, azure);
+
+        var store = new LocalStore(Path.Combine(root, "pull-sync-store"));
+        var profile = new ProjectProfile { Name = "Pull & Sync fixture", GitHubPath = github, AzurePath = azure };
+        store.SaveSettings(new AppSettings { Profiles = new() { profile }, LastProfileId = profile.Id });
+        var window = new MainWindow(store);
+        var table = Find<DataGrid>(window, "Changes");
+        var apply = Find<Button>(window, "ApplyButton");
+        var summary = Find<TextBlock>(window, "ScanSummary");
+        ChangeRow[] Rows() => (table.ItemsSource as IEnumerable<ChangeRow>)?.ToArray()
+            ?? throw new InvalidOperationException("Expected a fresh scan.");
+        void Pull(bool scan) => Complete(() => window.PullGitHubAsync(scan));
+
+        try
+        {
+            Pull(true);
+            Check(Rows().Length == 0 && !apply.IsEnabled, "Pull & Sync scans an already up-to-date branch");
+
+            File.WriteAllText(Path.Combine(remote, "src", "shared.cs"), "updated");
+            File.WriteAllText(Path.Combine(remote, "src", "new.cs"), "new");
+            Git(remote, "add", ".");
+            Git(remote, "commit", "-m", "remote update");
+            Pull(true);
+            var rows = Rows();
+            Check(rows.Length == 2 && rows.Single(row => row.RelativePath == "shared.cs") is { Kind: ChangeKind.Modified, IsSelected: true } &&
+                rows.Single(row => row.RelativePath == "new.cs") is { Kind: ChangeKind.Added, IsSelected: false } &&
+                apply.IsEnabled, "Pull & Sync preserves the normal safe selection rules");
+            Check(summary.Text.Contains("GitHub → Azure") &&
+                File.ReadAllText(Path.Combine(github, "src", "shared.cs")) == "updated" &&
+                File.ReadAllText(Path.Combine(azure, "src", "shared.cs")) == "original" &&
+                !File.Exists(Path.Combine(azure, "src", "new.cs")),
+                "Pull & Sync updates GitHub and scans without modifying Azure");
+
+            Pull(false);
+            Check(table.ItemsSource == null && !apply.IsEnabled, "Plain Pull clears the preview without scanning");
+            Pull(true);
+            Check(Rows().Length == 2, "Pull & Sync scans existing differences even with no new commits");
+
+            File.WriteAllText(Path.Combine(github, "src", "shared.cs"), "dirty");
+            ExpectFailure(() => Pull(true));
+            Check(table.ItemsSource == null && !apply.IsEnabled && summary.Text.StartsWith("Pull failed"),
+                "Failed pull clears the preview and skips the scan");
+            Git(github, "restore", "src/shared.cs");
+
+            Directory.Delete(Path.Combine(azure, "src"), true);
+            File.WriteAllText(Path.Combine(remote, "src", "shared.cs"), "second update");
+            Git(remote, "add", ".");
+            Git(remote, "commit", "-m", "second remote update");
+            ExpectFailure(() => Pull(true));
+            Check(File.ReadAllText(Path.Combine(github, "src", "shared.cs")) == "second update" &&
+                table.ItemsSource == null && !apply.IsEnabled && summary.Text.Contains("Pull completed, but synchronization scan failed"),
+                "Scan failure is reported separately after successful pull");
+
+            var azurePath = Find<TextBox>(window, "AzurePath");
+            azurePath.Text = github;
+            ExpectFailure(() => Pull(true));
+            Check(summary.Text.Contains("Pull completed, but synchronization scan failed"),
+                "Overlapping roots are rejected before starting another pull");
+        }
+        finally { window.Close(); }
+    }
+
+    private static void Complete(Func<Task> action)
+    {
+        var dispatcher = Dispatcher.CurrentDispatcher;
+        var task = dispatcher.InvokeAsync(action).Task.Unwrap();
+        var frame = new DispatcherFrame();
+        _ = task.ContinueWith(_ => dispatcher.BeginInvoke(new Action(() => frame.Continue = false)),
+            TaskScheduler.Default);
+        Dispatcher.PushFrame(frame);
+        task.GetAwaiter().GetResult();
+    }
+
+    private static void ExpectFailure(Action action)
+    {
+        try { action(); }
+        catch (InvalidOperationException) { return; }
+        throw new InvalidOperationException("Expected the operation to fail.");
+    }
+
+    private static void Git(string root, params string[] args)
+    {
+        var info = new ProcessStartInfo("git")
+        {
+            WorkingDirectory = root, UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardOutput = true, RedirectStandardError = true
+        };
+        foreach (string arg in args) info.ArgumentList.Add(arg);
+        using var process = Process.Start(info) ?? throw new InvalidOperationException("Could not start Git.");
+        var stdout = process.StandardOutput.ReadToEndAsync();
+        var stderr = process.StandardError.ReadToEndAsync();
+        process.WaitForExit();
+        if (process.ExitCode != 0)
+            throw new InvalidOperationException(stdout.GetAwaiter().GetResult() + stderr.GetAwaiter().GetResult());
     }
 
     private static T Find<T>(Window window, string name) where T : FrameworkElement =>
