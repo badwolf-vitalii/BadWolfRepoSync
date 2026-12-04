@@ -50,7 +50,7 @@
         <Border Background="{DynamicResource HeaderBrush}" Padding="14,8">
             <DockPanel>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button x:Name="ThemeToggle" Style="{StaticResource HeaderButtonStyle}" Content="Dark theme" Click="ToggleTheme"/>
+                    <Button x:Name="ThemeToggle" Style="{StaticResource ThemeToggleButtonStyle}" Content="☾ Dark" Click="ToggleTheme" ToolTip="Switch light/dark appearance" AutomationProperties.Name="Switch light/dark appearance"/>
                     <Button Style="{StaticResource HeaderButtonStyle}" Content="External tools" Click="ConfigureTools"/>
                     <Button Style="{StaticResource HeaderButtonStyle}" Content="History" Click="ShowHistory"/>
                     <Button Style="{StaticResource HeaderButtonStyle}" Content="Undo / recover last" Click="Undo" Margin="0"/>

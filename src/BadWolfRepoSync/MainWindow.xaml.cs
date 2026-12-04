@@ -102,7 +102,7 @@ public partial class MainWindow : Window
         RefreshProfiles(null);
     });
     private void UpdateThemeButton() =>
-        ThemeToggle.Content = settings.DarkTheme ? "Light theme" : "Dark theme";
+        ThemeToggle.Content = settings.DarkTheme ? "☀ Light" : "☾ Dark";
 
     private void ToggleTheme(object sender, RoutedEventArgs e) => Run(() =>
     {

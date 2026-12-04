@@ -51,15 +51,22 @@ internal static class Program
             Check(Find<Border>(window, "ProjectSettings").Visibility == Visibility.Collapsed &&
                 table.ActualHeight > expanded + 90, "Collapsing settings frees table space");
 
+            var themeButton = Find<Button>(window, "ThemeToggle");
             Color light = ((SolidColorBrush)window.Background).Color;
-            ThemeManager.Apply(true);
+            Color lightButton = ((SolidColorBrush)themeButton.Background).Color;
+            Check((string)themeButton.Content == "☾ Dark" && themeButton.MinHeight == 26, "Compact moon button offers dark theme");
+            themeButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Color dark = ((SolidColorBrush)window.Background).Color;
             Check(light != dark && dark.R < 60 && dark.G < 60 && dark.B < 60, "Live dark palette");
+            Check((string)themeButton.Content == "☀ Light" && ((SolidColorBrush)themeButton.Background).Color != lightButton,
+                "Sun button offers light theme and follows palette");
+            Check(store.LoadSettings().DarkTheme, "Theme button persists dark preference");
             var dialog = new ToolsWindow(settings);
             Check(((SolidColorBrush)dialog.Background).Color == dark, "External tools inherit the dark palette");
             dialog.Close();
-            ThemeManager.Apply(false);
+            themeButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Check(((SolidColorBrush)window.Background).Color == light, "Restore light palette");
+            Check((string)themeButton.Content == "☾ Dark" && !store.LoadSettings().DarkTheme, "Theme button restores moon and saves light preference");
 
             var row = new ChangeRow { RelativePath = "test.cs", Kind = ChangeKind.Modified, Reason = "Test", CanApply = true };
             int diffs = 0;
