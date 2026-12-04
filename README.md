@@ -1,0 +1,32 @@
+# BadWolfRepoSync
+
+Windows desktop utility (.NET 8 / WPF) for synchronizing the `src` directories of two local Git repositories, typically GitHub and Azure DevOps clones.
+
+## Getting started
+
+Install .NET 8 SDK, Git for Windows (available on PATH), and optionally Beyond Compare or another editor/diff/merge tool. Open `src/BadWolfRepoSync.sln` in Visual Studio or run:
+
+```powershell
+dotnet run --project src/BadWolfRepoSync/BadWolfRepoSync.csproj
+```
+
+Select the two **repository roots**, not their src folders. Name and save the profile. Select a direction, scan, review the differences, and apply. The branch names appear in the preview. Commit and push manually using your usual Git client.
+
+- **GitHub → Azure:** only source changes with a known common baseline are selected automatically. New files without a baseline, deletions and conflicts require manual selection. Azure-only changes are preserved. Selecting a conflict without merging explicitly replaces the destination with the source.
+- **Azure → GitHub:** refreshes the Git-visible source inventory, including removal of obsolete Git-visible destination files. All differences must be selected and applicable. Review the deletion count before confirming. An empty Azure inventory cannot overwrite a non-empty GitHub inventory.
+- Only tracked and non-ignored untracked files under src participate. Files outside src, Git metadata, bin, obj, .vs, .idea and configured ignore patterns are excluded. Ignored files occupying a planned path block the operation. Empty directories are not mirrored. Symlinks, junctions, submodules and case-only path collisions are not supported.
+- Baselines are learned from identical files and successful transfers, separately for each repository-path and branch pair. On a first scan, different files have no common baseline; inspect them manually. SHA-256 compares actual working-tree bytes, including line endings.
+- External tools: configure executable and arguments in External tools. Beyond Compare 4/5, VS Code, Notepad and WinMerge presets are available where appropriate. Diff/preview work on temporary copies. Editor opens the actual file. Merge uses destination ($LOCAL), source ($REMOTE), baseline ($BASE) and output ($MERGED) snapshots; save and close the merge tool before accepting the result. A merge result does not establish a common baseline unless both repositories match.
+- Backup manifests and snapshots are created before writes. Undo/recover restores the latest transaction for the same roots and branches, and refuses to overwrite subsequent edits. Avoid editing files or switching branches during synchronization. File transactions are not a filesystem-wide atomic operation; interruption may require recovery. Empty directories created by a transfer can remain after undo.
+- Profiles, baselines, backups and temporary preview/merge files are stored locally under `%LOCALAPPDATA%\BadWolfRepoSync`. These may contain source code; protect the directory and remove old snapshots manually when no longer needed. No telemetry or automatic Git network operations are implemented.
+
+Ignore patterns are separated by semicolons or newlines. A pattern without a slash matches any path segment; a pattern with a slash matches the relative src path. This is a simple wildcard syntax, not full gitignore syntax.
+
+Only transfer company code to repositories authorized by your organization; review credentials and other sensitive files before committing externally.
+
+## Verification
+
+```powershell
+dotnet build src/BadWolfRepoSync.sln
+dotnet run --project tests/BadWolfRepoSync.Tests
+```

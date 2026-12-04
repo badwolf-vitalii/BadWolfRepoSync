@@ -1,0 +1,30 @@
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "BadWolfRepoSync", "BadWolfRepoSync\BadWolfRepoSync.csproj", "{F4528C5D-047D-49AF-9215-142F187139B0}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "BadWolfRepoSync.Core", "BadWolfRepoSync.Core\BadWolfRepoSync.Core.csproj", "{B10BE7DC-522D-4BE4-A11E-E8155DC2A249}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "BadWolfRepoSync.Tests", "..\tests\BadWolfRepoSync.Tests\BadWolfRepoSync.Tests.csproj", "{4C1FE719-98C5-45B7-9D8F-E6E07ABC0C34}"
+EndProject
+Global
+ GlobalSection(SolutionConfigurationPlatforms) = preSolution
+  Debug|Any CPU = Debug|Any CPU
+  Release|Any CPU = Release|Any CPU
+ EndGlobalSection
+ GlobalSection(ProjectConfigurationPlatforms) = postSolution
+  {F4528C5D-047D-49AF-9215-142F187139B0}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+  {F4528C5D-047D-49AF-9215-142F187139B0}.Debug|Any CPU.Build.0 = Debug|Any CPU
+  {F4528C5D-047D-49AF-9215-142F187139B0}.Release|Any CPU.ActiveCfg = Release|Any CPU
+  {F4528C5D-047D-49AF-9215-142F187139B0}.Release|Any CPU.Build.0 = Release|Any CPU
+  {B10BE7DC-522D-4BE4-A11E-E8155DC2A249}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+  {B10BE7DC-522D-4BE4-A11E-E8155DC2A249}.Debug|Any CPU.Build.0 = Debug|Any CPU
+  {B10BE7DC-522D-4BE4-A11E-E8155DC2A249}.Release|Any CPU.ActiveCfg = Release|Any CPU
+  {B10BE7DC-522D-4BE4-A11E-E8155DC2A249}.Release|Any CPU.Build.0 = Release|Any CPU
+  {4C1FE719-98C5-45B7-9D8F-E6E07ABC0C34}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+  {4C1FE719-98C5-45B7-9D8F-E6E07ABC0C34}.Debug|Any CPU.Build.0 = Debug|Any CPU
+  {4C1FE719-98C5-45B7-9D8F-E6E07ABC0C34}.Release|Any CPU.ActiveCfg = Release|Any CPU
+  {4C1FE719-98C5-45B7-9D8F-E6E07ABC0C34}.Release|Any CPU.Build.0 = Release|Any CPU
+ EndGlobalSection
+EndGlobal

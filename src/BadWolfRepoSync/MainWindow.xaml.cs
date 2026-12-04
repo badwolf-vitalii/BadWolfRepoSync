@@ -1,0 +1,232 @@
+using System.IO;
+using System.Diagnostics;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Data;
+using System.Windows.Input;
+using Microsoft.Win32;
+using BadWolfRepoSync.Core;
+
+namespace BadWolfRepoSync;
+
+public partial class MainWindow : Window
+{
+    private readonly LocalStore store = new();
+    private readonly SyncEngine engine;
+    private readonly AppSettings settings;
+    private ScanPlan? plan;
+    private bool busy;
+    private bool loading;
+    private Guid profileId = Guid.NewGuid();
+
+    public MainWindow()
+    {
+        InitializeComponent();
+        engine = new SyncEngine(store);
+        settings = store.LoadSettings();
+        RefreshProfiles(settings.LastProfileId);
+    }
+    private void RefreshProfiles(Guid? id)
+    {
+        loading = true;
+        Profiles.ItemsSource = null;
+        Profiles.ItemsSource = settings.Profiles;
+        Profiles.SelectedItem = settings.Profiles.FirstOrDefault(p => p.Id == id);
+        loading = false;
+        if (Profiles.SelectedItem is ProjectProfile p) LoadProfile(p);
+        else LoadProfile(new());
+    }
+    private void LoadProfile(ProjectProfile p)
+    {
+        profileId = p.Id;
+        ProfileName.Text = p.Name;
+        GitHubPath.Text = p.GitHubPath;
+        AzurePath.Text = p.AzurePath;
+        IgnoreRules.Text = p.IgnoreRules;
+        ClearPlan();
+    }
+    private ProjectProfile Current() => new()
+    {
+        Id = profileId, Name = ProfileName.Text.Trim(), GitHubPath = GitHubPath.Text.Trim(),
+        AzurePath = AzurePath.Text.Trim(), IgnoreRules = IgnoreRules.Text
+    };
+    private void ClearPlan()
+    {
+        plan = null;
+        Changes.ItemsSource = null;
+        ScanSummary.Text = "Scan required.";
+    }
+    private void ProfileChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!loading && Profiles.SelectedItem is ProjectProfile p) LoadProfile(p);
+    }
+    private void NewProfile(object sender, RoutedEventArgs e)
+    {
+        Profiles.SelectedItem = null;
+        LoadProfile(new());
+    }
+    private void SaveProfile(object sender, RoutedEventArgs e) => Run(() =>
+    {
+        var p = Current();
+        if (string.IsNullOrWhiteSpace(p.Name)) throw new InvalidOperationException("Enter a profile name.");
+        settings.Profiles.RemoveAll(x => x.Id == p.Id);
+        settings.Profiles.Add(p);
+        settings.LastProfileId = p.Id;
+        store.SaveSettings(settings);
+        RefreshProfiles(p.Id);
+    });
+    private void DeleteProfile(object sender, RoutedEventArgs e) => Run(() =>
+    {
+        if (MessageBox.Show(this, "Delete this profile? Repository files are not affected.", Title, MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
+        settings.Profiles.RemoveAll(p => p.Id == profileId);
+        settings.LastProfileId = null;
+        store.SaveSettings(settings);
+        RefreshProfiles(null);
+    });
+    private void Browse(System.Windows.Controls.TextBox target)
+    {
+        var dialog = new OpenFolderDialog { Title = "Select repository root" };
+        if (Directory.Exists(target.Text)) dialog.InitialDirectory = target.Text;
+        if (dialog.ShowDialog(this) == true) { target.Text = dialog.FolderName; ClearPlan(); }
+    }
+    private void BrowseGitHub(object sender, RoutedEventArgs e) => Browse(GitHubPath);
+    private void BrowseAzure(object sender, RoutedEventArgs e) => Browse(AzurePath);
+    private void OpenGitHub(object sender, RoutedEventArgs e) => Run(() => OpenFolder(GitHubPath.Text));
+    private void OpenAzure(object sender, RoutedEventArgs e) => Run(() => OpenFolder(AzurePath.Text));
+    private static void OpenFolder(string path)
+    {
+        if (!Directory.Exists(path)) throw new DirectoryNotFoundException(path);
+        Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+    }
+    private void Run(Action action)
+    {
+        try { action(); }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, Title, MessageBoxButton.OK, MessageBoxImage.Error); }
+    }
+    private async Task RunAsync(Func<Task> action)
+    {
+        if (busy) return;
+        busy = true;
+        IsEnabled = false;
+        try { await action(); }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, Title, MessageBoxButton.OK, MessageBoxImage.Error); Status.Text = ex.Message; }
+        finally { IsEnabled = true; busy = false; }
+    }
+    private async Task Scan(SyncDirection direction)
+    {
+        ClearPlan();
+        Status.Text = "Scanning...";
+        plan = await engine.ScanAsync(Current(), direction);
+        Changes.ItemsSource = plan.Rows;
+        FilterChanged(this, null!);
+        ScanSummary.Text = $"{direction} | GitHub: {plan.Pair.GitHub.Branch} | Azure: {plan.Pair.Azure.Branch} | {plan.EqualCount} identical | {plan.Rows.Count} differences";
+        Status.Text = string.Join(" | ", plan.Rows.GroupBy(r => r.Kind).Select(g => $"{g.Key}: {g.Count()}"));
+        ApplyButton.Content = direction == SyncDirection.AzureToGitHub ? "Refresh GitHub src" : "Apply selected changes";
+    }
+    private async void ScanToAzure(object sender, RoutedEventArgs e) => await RunAsync(() => Scan(SyncDirection.GitHubToAzure));
+    private async void ScanToGitHub(object sender, RoutedEventArgs e) => await RunAsync(() => Scan(SyncDirection.AzureToGitHub));
+    private void FilterChanged(object sender, TextChangedEventArgs e)
+    {
+        if (Changes?.ItemsSource == null || Filter == null) return;
+        string query = Filter.Text.Trim();
+        CollectionViewSource.GetDefaultView(Changes.ItemsSource).Filter = o => o is ChangeRow r &&
+            (r.RelativePath.Contains(query, StringComparison.OrdinalIgnoreCase) || r.Kind.ToString().Contains(query, StringComparison.OrdinalIgnoreCase) || r.Reason.Contains(query, StringComparison.OrdinalIgnoreCase));
+    }
+    private void SelectRecommended(object sender, RoutedEventArgs e) { if (plan != null) foreach (var r in plan.Rows) r.IsSelected = r.Recommended; }
+    private void SelectAll(object sender, RoutedEventArgs e) { if (plan != null) foreach (var r in plan.Rows) r.IsSelected = r.CanApply; }
+    private void ClearSelection(object sender, RoutedEventArgs e) { if (plan != null) foreach (var r in plan.Rows) r.IsSelected = false; }
+    private async void Apply(object sender, RoutedEventArgs e) => await RunAsync(async () =>
+    {
+        var p = plan ?? throw new InvalidOperationException("Scan first.");
+        var selected = p.Rows.Where(r => r.IsSelected).ToArray();
+        if (selected.Length == 0) throw new InvalidOperationException("Select changes first.");
+        bool mirror = p.Direction == SyncDirection.AzureToGitHub;
+        if (mirror && p.Rows.Any(r => !r.CanApply || !r.IsSelected || r.MergedFile != null))
+            throw new InvalidOperationException("Full refresh requires every difference to be applicable and selected, with no merge results.");
+        string message = $"{p.Direction}\nDestination: {p.Destination.Src}\n\n{selected.Length} selected files, including {selected.Count(r => r.SourceHash == null)} deletions.\nA backup will be created before changes.\n\nContinue?";
+        if (MessageBox.Show(this, message, Title, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        var transaction = await engine.ApplyAsync(Current(), p, selected);
+        await Scan(p.Direction);
+        Status.Text = "Applied: " + transaction.Summary;
+    });
+    private (ScanPlan, ChangeRow) Selected() =>
+        (plan ?? throw new InvalidOperationException("Scan first."), Changes.SelectedItem as ChangeRow ?? throw new InvalidOperationException("Select a file."));
+    private void Preview(bool source, bool edit)
+    {
+        var (p, r) = Selected();
+        string path = SafeFiles.Resolve((source ? p.Source : p.Destination).Src, r.RelativePath);
+        var hash = source ? r.SourceHash : r.DestinationHash;
+        if (hash == null) throw new InvalidOperationException("This file is absent on the selected side.");
+        SafeFiles.RequireHash(path, hash);
+        if (!edit)
+        {
+            string snapshot = Path.Combine(store.Root, "preview", Guid.NewGuid().ToString("N"), Path.GetFileName(path));
+            SafeFiles.CopyVerified(path, snapshot, hash, false);
+            path = snapshot;
+        }
+        ExternalTools.Start(edit ? settings.Editor : settings.Preview, new() { ["FILE"] = path });
+    }
+    private void PreviewSource(object sender, RoutedEventArgs e) => Run(() => Preview(true, false));
+    private void PreviewDestination(object sender, RoutedEventArgs e) => Run(() => Preview(false, false));
+    private void EditSource(object sender, RoutedEventArgs e) => Run(() => Preview(true, true));
+    private void EditDestination(object sender, RoutedEventArgs e) => Run(() => Preview(false, true));
+    private void OpenDiff()
+    {
+        var (p, r) = Selected();
+        string workspace = Path.Combine(store.Root, "preview", Guid.NewGuid().ToString("N"));
+        string local = Snapshot(p.Destination, r.RelativePath, r.DestinationHash, workspace, "destination");
+        string remote = Snapshot(p.Source, r.RelativePath, r.SourceHash, workspace, "source");
+        ExternalTools.Start(settings.Diff, new() { ["LOCAL"] = local, ["REMOTE"] = remote });
+    }
+    private void Diff(object sender, RoutedEventArgs e) => Run(OpenDiff);
+    private void GridDoubleClick(object sender, MouseButtonEventArgs e) { if (Changes.SelectedItem is ChangeRow) Run(OpenDiff); }
+    private static string Snapshot(RepoState repo, string relative, string? hash, string workspace, string side)
+    {
+        string target = SafeFiles.Resolve(Path.Combine(workspace, side), relative);
+        if (hash != null) SafeFiles.CopyVerified(SafeFiles.Resolve(repo.Src, relative), target, hash, false);
+        else { Directory.CreateDirectory(Path.GetDirectoryName(target)!); File.WriteAllBytes(target, Array.Empty<byte>()); }
+        return target;
+    }
+    private async void Merge(object sender, RoutedEventArgs e) => await RunAsync(async () =>
+    {
+        var (p, r) = Selected();
+        if (p.Direction != SyncDirection.GitHubToAzure || !r.CanApply || r.SourceHash == null || r.DestinationHash == null || r.BaseHash == null)
+            throw new InvalidOperationException("Three-way merge needs a common baseline and both existing files in GitHub → Azure mode.");
+        string workspace = Path.Combine(store.Root, "merge", Guid.NewGuid().ToString("N"));
+        string local = Snapshot(p.Destination, r.RelativePath, r.DestinationHash, workspace, "destination");
+        string remote = Snapshot(p.Source, r.RelativePath, r.SourceHash, workspace, "source");
+        string ancestor = SafeFiles.Resolve(Path.Combine(workspace, "base"), r.RelativePath);
+        SafeFiles.CopyVerified(store.BasePath(r.BaseHash), ancestor, r.BaseHash, false);
+        string merged = SafeFiles.Resolve(Path.Combine(workspace, "merged"), r.RelativePath);
+        SafeFiles.CopyVerified(local, merged, r.DestinationHash, false);
+        using var process = ExternalTools.Start(settings.Merge, new() { ["LOCAL"] = local, ["REMOTE"] = remote, ["BASE"] = ancestor, ["MERGED"] = merged });
+        await process.WaitForExitAsync();
+        if (process.ExitCode != 0) throw new InvalidOperationException("Merge tool exited with code " + process.ExitCode);
+        if (MessageBox.Show(this, "Save and close the merge tool first. Use the resulting file for the next Apply?", Title, MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes)
+            r.SetMergeResult(merged, SafeFiles.Hash(merged));
+    });
+    private void ClearMerge(object sender, RoutedEventArgs e) => Run(() => Selected().Item2.ClearMergeResult());
+    private void ConfigureTools(object sender, RoutedEventArgs e) => Run(() =>
+    {
+        var window = new ToolsWindow(settings) { Owner = this };
+        if (window.ShowDialog() == true) store.SaveSettings(settings);
+    });
+    private void ShowHistory(object sender, RoutedEventArgs e) => Run(() =>
+    {
+        var window = new Window { Owner = this, Title = "Synchronization history", Width = 900, Height = 450, WindowStartupLocation = WindowStartupLocation.CenterOwner };
+        var panel = new DockPanel { Margin = new Thickness(12) };
+        var open = new Button { Content = "Open backup directory" };
+        DockPanel.SetDock(open, Dock.Bottom); panel.Children.Add(open);
+        var list = new ListBox { ItemsSource = store.History(), DisplayMemberPath = "Summary" };
+        panel.Children.Add(list);
+        open.Click += (_, _) => Run(() => { if (list.SelectedItem is SyncTransaction t) OpenFolder(store.TransactionPath(t.Id)); });
+        window.Content = panel; window.ShowDialog();
+    });
+    private async void Undo(object sender, RoutedEventArgs e) => await RunAsync(async () =>
+    {
+        if (MessageBox.Show(this, "Restore the last synchronization for these repository roots and branches? Later file edits will block undo.", Title, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        var t = await engine.UndoLastAsync(Current());
+        ClearPlan();
+        Status.Text = t.Summary;
+    });
+}

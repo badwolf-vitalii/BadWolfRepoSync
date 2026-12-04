@@ -1,0 +1,16 @@
+name: Build and test
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - run: dotnet build src/BadWolfRepoSync.sln -c Release
+      - run: dotnet run --project tests/BadWolfRepoSync.Tests -c Release --no-build
