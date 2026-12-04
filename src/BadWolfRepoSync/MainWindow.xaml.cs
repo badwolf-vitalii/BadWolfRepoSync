@@ -76,13 +76,27 @@ public partial class MainWindow : Window
     }
     private void ProfileChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (!loading && Profiles.SelectedItem is ProjectProfile p) LoadProfile(p);
+        if (loading || Profiles.SelectedItem is not ProjectProfile p) return;
+        Run(() =>
+        {
+            LoadProfile(p);
+            RememberActiveProfile(p.Id);
+        });
     }
-    private void NewProfile(object sender, RoutedEventArgs e)
+
+    private void RememberActiveProfile(Guid? id)
+    {
+        if (settings.LastProfileId == id) return;
+        settings.LastProfileId = id;
+        store.SaveSettings(settings);
+    }
+
+    private void NewProfile(object sender, RoutedEventArgs e) => Run(() =>
     {
         Profiles.SelectedItem = null;
         LoadProfile(new());
-    }
+        RememberActiveProfile(null);
+    });
     private void SaveProfile(object sender, RoutedEventArgs e) => Run(() =>
     {
         var p = Current();
@@ -252,7 +266,7 @@ public partial class MainWindow : Window
         catch (Exception ex) { MessageBox.Show(this, ex.Message, Title, MessageBoxButton.OK, MessageBoxImage.Error); Status.Text = ex.Message; }
         finally { IsEnabled = true; busy = false; }
     }
-    private async Task Scan(SyncDirection direction)
+    internal async Task Scan(SyncDirection direction)
     {
         ClearPlan();
         Status.Text = "Scanning...";
@@ -275,6 +289,7 @@ public partial class MainWindow : Window
         string query = Filter.Text.Trim();
         CollectionViewSource.GetDefaultView(Changes.ItemsSource).Filter = o => o is ChangeRow r &&
             (r.RelativePath.Contains(query, StringComparison.OrdinalIgnoreCase) || r.Kind.ToString().Contains(query, StringComparison.OrdinalIgnoreCase) || r.Reason.Contains(query, StringComparison.OrdinalIgnoreCase));
+        UpdateSelectionSummary();
     }
     private void RowChanged(object? sender, PropertyChangedEventArgs e)
     {
@@ -282,45 +297,68 @@ public partial class MainWindow : Window
             UpdateSelectionSummary();
     }
 
+    // DataGrid.Items enumerates the filtered collection view, including rows
+    // currently outside the viewport. Never use the unfiltered ItemsSource
+    // or the realized row containers to determine which files can be applied.
+    private ChangeRow[] VisibleRows() =>
+        plan == null ? Array.Empty<ChangeRow>() : Changes.Items.OfType<ChangeRow>().ToArray();
+
     private void UpdateSelectionSummary()
     {
-        int count = plan?.Rows.Count(r => r.IsSelected) ?? 0;
-        int applicable = plan?.Rows.Count(r => r.CanApply) ?? 0;
-        SelectionSummary.Text = $"{count} / {applicable} selected";
+        var visible = VisibleRows();
+        int count = visible.Count(r => r.IsSelected && r.CanApply);
+        int applicable = visible.Count(r => r.CanApply);
+        int hiddenSelected = (plan?.Rows.Count(r => r.IsSelected && r.CanApply) ?? 0) - count;
+        SelectionSummary.Text = $"{count} / {applicable} selected" +
+            (hiddenSelected > 0 ? $" · {hiddenSelected} hidden selected" : "");
+        bool mirror = plan?.Direction == SyncDirection.AzureToGitHub;
+        bool allVisible = plan != null && visible.Length == plan.Rows.Count;
         bool canApply = plan != null && count > 0;
-        if (plan?.Direction == SyncDirection.AzureToGitHub)
-            canApply &= plan.Rows.All(r => r.CanApply && r.IsSelected && r.MergedFile == null);
+        if (mirror)
+            canApply &= allVisible && plan!.Rows.All(r => r.CanApply && r.IsSelected && r.MergedFile == null);
         ApplyButton.IsEnabled = canApply;
-        ApplyButton.ToolTip = plan?.Direction == SyncDirection.AzureToGitHub && !canApply
-            ? "A full refresh requires all differences to be applicable and selected."
-            : "Apply the selected changes after confirmation.";
+        ApplyButton.ToolTip = mirror && !allVisible
+            ? "Clear the filter or show every difference before a full refresh."
+            : mirror && !canApply
+                ? "A full refresh requires all differences to be applicable and selected."
+                : "Apply only the selected files visible in the table after confirmation.";
     }
 
-    private void SetSelection(Func<ChangeRow, bool> predicate)
+    private void SetSelection(Func<ChangeRow, bool> predicate, bool includeHidden = false)
     {
         if (plan == null) return;
         updatingSelection = true;
-        try { foreach (var row in plan.Rows) row.IsSelected = predicate(row); }
+        try
+        {
+            foreach (var row in includeHidden ? plan.Rows.ToArray() : VisibleRows())
+                row.IsSelected = predicate(row);
+        }
         finally { updatingSelection = false; UpdateSelectionSummary(); }
     }
 
     private void SelectRecommended(object sender, RoutedEventArgs e) => SetSelection(r => r.Recommended);
     private void SelectAll(object sender, RoutedEventArgs e) => SetSelection(r => r.CanApply);
-    private void ClearSelection(object sender, RoutedEventArgs e) => SetSelection(_ => false);
-    private async void Apply(object sender, RoutedEventArgs e) => await RunAsync(async () =>
+    private void ClearSelection(object sender, RoutedEventArgs e) => SetSelection(_ => false, includeHidden: true);
+
+    private async void Apply(object sender, RoutedEventArgs e) =>
+        await RunAsync(() => ApplySelectedAsync(message =>
+            MessageBox.Show(this, message, Title, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes));
+
+    internal async Task ApplySelectedAsync(Func<string, bool> confirm)
     {
         var p = plan ?? throw new InvalidOperationException("Scan first.");
-        var selected = p.Rows.Where(r => r.IsSelected).ToArray();
-        if (selected.Length == 0) throw new InvalidOperationException("Select changes first.");
+        var selected = VisibleRows().Where(r => r.IsSelected && r.CanApply).ToArray();
+        if (selected.Length == 0) throw new InvalidOperationException("Select visible changes first.");
         bool mirror = p.Direction == SyncDirection.AzureToGitHub;
-        if (mirror && p.Rows.Any(r => !r.CanApply || !r.IsSelected || r.MergedFile != null))
-            throw new InvalidOperationException("Full refresh requires every difference to be applicable and selected, with no merge results.");
-        string message = $"{p.Direction}\nDestination: {p.Destination.Src}\n\n{selected.Length} selected files, including {selected.Count(r => r.SourceHash == null)} deletions.\nA backup will be created before changes.\n\nContinue?";
-        if (MessageBox.Show(this, message, Title, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        if (mirror && (selected.Length != p.Rows.Count || p.Rows.Any(r => !r.CanApply || !r.IsSelected || r.MergedFile != null)))
+            throw new InvalidOperationException("Full refresh requires every difference to be visible, applicable and selected, with no merge results. Clear the filter and review all files.");
+        string message = $"{p.Direction}\nDestination: {p.Destination.Src}\n\n{selected.Length} visible selected files, including {selected.Count(r => r.SourceHash == null)} deletions.\nA backup will be created before changes.\n\nContinue?";
+        if (!confirm(message)) return;
         var transaction = await engine.ApplyAsync(Current(), p, selected);
         await Scan(p.Direction);
         Status.Text = "Applied: " + transaction.Summary;
-    });
+    }
+
     private (ScanPlan, ChangeRow) Selected() =>
         (plan ?? throw new InvalidOperationException("Scan first."), Changes.SelectedItem as ChangeRow ?? throw new InvalidOperationException("Select a file."));
     private void Preview(bool source, bool edit)
