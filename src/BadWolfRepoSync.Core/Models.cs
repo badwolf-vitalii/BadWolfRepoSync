@@ -27,6 +27,8 @@ public sealed class AppSettings
 {
     public List<ProjectProfile> Profiles { get; set; } = new();
     public Guid? LastProfileId { get; set; }
+    public bool DarkTheme { get; set; }
+    public string GitExtensionsPath { get; set; } = "";
     public ToolSettings Editor { get; set; } = new() { Arguments = "\"$FILE\"" };
     public ToolSettings Preview { get; set; } = new() { Arguments = "\"$FILE\"" };
     public ToolSettings Diff { get; set; } = new() { Arguments = "\"$LOCAL\" \"$REMOTE\"" };

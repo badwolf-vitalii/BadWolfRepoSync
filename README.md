@@ -12,6 +12,10 @@ dotnet run --project src/BadWolfRepoSync/BadWolfRepoSync.csproj
 
 Select the two **repository roots**, not their src folders. Name and save the profile. Select a direction, scan, review the differences, and apply. The branch names appear in the preview. Commit and push manually using your usual Git client.
 
+Use **Hide project settings** to maximize the changes table; click **Show project settings** to edit the profile again. While focused on a change row, **Space** toggles its checkbox (if the change is applicable) and **Enter** opens the same diff as a double-click. The theme button in the header switches between light and dark immediately and remembers your preference.
+
+To open repositories in **Git Extensions**, configure its executable path in **External tools → Git Extensions**. Use **Detect** for standard installation folders or **Browse** to select GitExtensions.exe manually. When the executable exists, each repository root has its own **Git Extensions** button. No commits or pushes are performed by RepoSync.
+
 - **GitHub → Azure:** only source changes with a known common baseline are selected automatically. New files without a baseline, deletions and conflicts require manual selection. Azure-only changes are preserved. Selecting a conflict without merging explicitly replaces the destination with the source.
 - **Azure → GitHub:** refreshes the Git-visible source inventory, including removal of obsolete Git-visible destination files. All differences must be selected and applicable. Review the deletion count before confirming. An empty Azure inventory cannot overwrite a non-empty GitHub inventory.
 - Only tracked and non-ignored untracked files under src participate. Files outside src, Git metadata, bin, obj, .vs, .idea and configured ignore patterns are excluded. Ignored files occupying a planned path block the operation. Empty directories are not mirrored. Symlinks, junctions, submodules and case-only path collisions are not supported.
@@ -29,4 +33,5 @@ Only transfer company code to repositories authorized by your organization; revi
 ```powershell
 dotnet build src/BadWolfRepoSync.sln
 dotnet run --project tests/BadWolfRepoSync.Tests
+dotnet run --project tests/BadWolfRepoSync.UiTests
 ```

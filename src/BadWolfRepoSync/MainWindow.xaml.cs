@@ -12,7 +12,7 @@ namespace BadWolfRepoSync;
 
 public partial class MainWindow : Window
 {
-    private readonly LocalStore store = new();
+    private readonly LocalStore store;
     private readonly SyncEngine engine;
     private readonly AppSettings settings;
     private ScanPlan? plan;
@@ -21,15 +21,21 @@ public partial class MainWindow : Window
     private bool updatingSelection;
     private Guid profileId = Guid.NewGuid();
 
-    public MainWindow()
+    public MainWindow() : this(new LocalStore()) { }
+
+    internal MainWindow(LocalStore store)
     {
+        this.store = store;
+        settings = store.LoadSettings();
+        ThemeManager.Apply(settings.DarkTheme);
         InitializeComponent();
         var version = typeof(MainWindow).Assembly.GetName().Version;
         VersionLabel.Text = version == null ? "v?" : $"v{version.Major}.{version.Minor}.{Math.Max(0, version.Build)}";
         Title = $"BadWolfRepoSync {VersionLabel.Text}";
         engine = new SyncEngine(store);
-        settings = store.LoadSettings();
+        UpdateThemeButton();
         RefreshProfiles(settings.LastProfileId);
+        RefreshGitExtensionsButtons();
     }
     private void RefreshProfiles(Guid? id)
     {
@@ -48,6 +54,8 @@ public partial class MainWindow : Window
         GitHubPath.Text = p.GitHubPath;
         AzurePath.Text = p.AzurePath;
         IgnoreRules.Text = p.IgnoreRules;
+        UpdateProjectSettingsLabel();
+        RefreshGitExtensionsButtons();
         ClearPlan();
     }
     private ProjectProfile Current() => new()
@@ -93,6 +101,60 @@ public partial class MainWindow : Window
         store.SaveSettings(settings);
         RefreshProfiles(null);
     });
+    private void UpdateThemeButton() =>
+        ThemeToggle.Content = settings.DarkTheme ? "Light theme" : "Dark theme";
+
+    private void ToggleTheme(object sender, RoutedEventArgs e) => Run(() =>
+    {
+        bool next = !settings.DarkTheme;
+        ThemeManager.Apply(next);
+        settings.DarkTheme = next;
+        UpdateThemeButton();
+        store.SaveSettings(settings);
+    });
+
+    private void UpdateProjectSettingsLabel()
+    {
+        CurrentProfileLabel.Text = string.IsNullOrWhiteSpace(ProfileName.Text)
+            ? "Unsaved project" : ProfileName.Text.Trim();
+    }
+
+    private void ToggleProjectSettings(object sender, RoutedEventArgs e)
+    {
+        bool hide = ProjectSettings.Visibility == Visibility.Visible;
+        ProjectSettings.Visibility = hide ? Visibility.Collapsed : Visibility.Visible;
+        ProjectSettingsToggle.Content = hide ? "Show project settings" : "Hide project settings";
+        UpdateProjectSettingsLabel();
+    }
+
+    private void WindowActivated(object? sender, EventArgs e) => RefreshGitExtensionsButtons();
+
+    private void RefreshGitExtensionsButtons()
+    {
+        if (GitHubGitExtensions == null || AzureGitExtensions == null) return;
+        bool available = GitExtensionsLauncher.IsAvailable(settings.GitExtensionsPath);
+        GitHubGitExtensions.Visibility = AzureGitExtensions.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
+        GitHubGitExtensions.IsEnabled = !string.IsNullOrWhiteSpace(GitHubPath.Text);
+        AzureGitExtensions.IsEnabled = !string.IsNullOrWhiteSpace(AzurePath.Text);
+    }
+
+    private void RepositoryInputChanged(object sender, TextChangedEventArgs e)
+    {
+        if (!IsLoaded || loading || Changes == null) return;
+        RefreshGitExtensionsButtons();
+        if (plan != null)
+        {
+            ClearPlan();
+            Status.Text = "Repository settings changed. Scan again.";
+        }
+    }
+
+    private void OpenGitHubInGitExtensions(object sender, RoutedEventArgs e) =>
+        Run(() => GitExtensionsLauncher.Open(settings.GitExtensionsPath, GitHubPath.Text));
+
+    private void OpenAzureInGitExtensions(object sender, RoutedEventArgs e) =>
+        Run(() => GitExtensionsLauncher.Open(settings.GitExtensionsPath, AzurePath.Text));
+
     private void Browse(System.Windows.Controls.TextBox target)
     {
         var dialog = new OpenFolderDialog { Title = "Select repository root" };
@@ -221,7 +283,33 @@ public partial class MainWindow : Window
         ExternalTools.Start(settings.Diff, new() { ["LOCAL"] = local, ["REMOTE"] = remote });
     }
     private void Diff(object sender, RoutedEventArgs e) => Run(OpenDiff);
-    private void GridDoubleClick(object sender, MouseButtonEventArgs e) { if (Changes.SelectedItem is ChangeRow) Run(OpenDiff); }
+    private ChangeRow? RowFromInput(object? origin)
+    {
+        if (origin is not DependencyObject source) return null;
+        if (ItemsControl.ContainerFromElement(Changes, source) is DataGridRow { Item: ChangeRow row })
+            return row;
+        return ReferenceEquals(source, Changes) ? Changes.SelectedItem as ChangeRow : null;
+    }
+
+    private void ChangesPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.KeyboardDevice.Modifiers != ModifierKeys.None) return;
+        var row = RowFromInput(e.OriginalSource);
+        if (row == null) return;
+        e.Handled = ChangeGridActions.Handle(row, e.Key, e.IsRepeat, () =>
+        {
+            Changes.SelectedItem = row;
+            Run(OpenDiff);
+        });
+    }
+
+    private void GridDoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ChangedButton != MouseButton.Left || RowFromInput(e.OriginalSource) is not ChangeRow row) return;
+        Changes.SelectedItem = row;
+        e.Handled = true;
+        Run(OpenDiff);
+    }
     private static string Snapshot(RepoState repo, string relative, string? hash, string workspace, string side)
     {
         string target = SafeFiles.Resolve(Path.Combine(workspace, side), relative);
@@ -251,7 +339,11 @@ public partial class MainWindow : Window
     private void ConfigureTools(object sender, RoutedEventArgs e) => Run(() =>
     {
         var window = new ToolsWindow(settings) { Owner = this };
-        if (window.ShowDialog() == true) store.SaveSettings(settings);
+        if (window.ShowDialog() == true)
+        {
+            RefreshGitExtensionsButtons();
+            store.SaveSettings(settings);
+        }
     });
     private void ShowHistory(object sender, RoutedEventArgs e) => Run(() =>
     {

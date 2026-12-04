@@ -9,4 +9,5 @@
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
   </PropertyGroup>
   <ItemGroup><ProjectReference Include="..\BadWolfRepoSync.Core\BadWolfRepoSync.Core.csproj" /></ItemGroup>
+  <ItemGroup><InternalsVisibleTo Include="BadWolfRepoSync.UiTests" /></ItemGroup>
 </Project>

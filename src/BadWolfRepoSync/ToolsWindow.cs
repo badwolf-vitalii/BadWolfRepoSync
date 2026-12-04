@@ -10,6 +10,7 @@ namespace BadWolfRepoSync;
 public sealed class ToolsWindow : Window
 {
     private readonly List<(ToolSettings Target, TextBox Executable, TextBox Arguments)> editors = new();
+    private readonly TextBox gitExtensionsPath = new();
     public ToolsWindow(AppSettings settings)
     {
         Style = GetStyle("AppWindowStyle");
@@ -44,6 +45,7 @@ public sealed class ToolsWindow : Window
                 e.Target.Executable = e.Executable.Text.Trim();
                 e.Target.Arguments = e.Arguments.Text;
             }
+            settings.GitExtensionsPath = gitExtensionsPath.Text.Trim();
             DialogResult = true;
         };
         buttons.Children.Add(save);
@@ -62,6 +64,7 @@ public sealed class ToolsWindow : Window
         DockPanel.SetDock(footer, Dock.Bottom); root.Children.Add(footer);
 
         var stack = new StackPanel { Margin = new Thickness(20, 16, 20, 8) };
+        AddGitExtensions(stack, settings.GitExtensionsPath);
         Add(stack, "Editor", "Open and edit the actual repository file.", settings.Editor, "file");
         Add(stack, "Preview", "Inspect a temporary copy without modifying the repository.", settings.Preview, "file");
         Add(stack, "Diff", "Compare destination and source snapshots.", settings.Diff, "diff");
@@ -87,6 +90,48 @@ public sealed class ToolsWindow : Window
     private Brush GetBrush(string key) => (Brush)FindResource(key);
 
     private TextBlock Label(string text) => new() { Text = text, Style = GetStyle("FieldLabelStyle") };
+
+    private void AddGitExtensions(StackPanel stack, string executable)
+    {
+        var cardContent = new StackPanel();
+        stack.Children.Add(new Border
+        {
+            Style = GetStyle("CardStyle"), Margin = new Thickness(0, 0, 0, 10), Child = cardContent
+        });
+        cardContent.Children.Add(new TextBlock { Text = "Git Extensions", Style = GetStyle("SectionTitleStyle") });
+        cardContent.Children.Add(new TextBlock
+        {
+            Text = "Open either local repository in Git Extensions. Repository buttons appear only when the executable exists.",
+            Style = GetStyle("HintStyle"), Margin = new Thickness(0, 3, 0, 12)
+        });
+        cardContent.Children.Add(Label("GitExtensions.exe path"));
+        var row = new DockPanel();
+        var browse = new Button { Content = "Browse...", Margin = new Thickness(8, 0, 0, 0) };
+        var detect = new Button { Content = "Detect", Margin = new Thickness(8, 0, 0, 0) };
+        DockPanel.SetDock(browse, Dock.Right); row.Children.Add(browse);
+        DockPanel.SetDock(detect, Dock.Right); row.Children.Add(detect);
+        gitExtensionsPath.Text = executable;
+        gitExtensionsPath.Name = "GitExtensionsPath";
+        System.Windows.Automation.AutomationProperties.SetName(gitExtensionsPath, "Git Extensions executable path");
+        row.Children.Add(gitExtensionsPath);
+        cardContent.Children.Add(row);
+        browse.Click += (_, _) =>
+        {
+            var dialog = new OpenFileDialog
+            {
+                Filter = "Git Extensions (GitExtensions.exe)|GitExtensions.exe|Executables (*.exe)|*.exe",
+                CheckFileExists = true
+            };
+            if (dialog.ShowDialog(this) == true) gitExtensionsPath.Text = dialog.FileName;
+        };
+        detect.Click += (_, _) =>
+        {
+            string? found = GitExtensionsLauncher.FindInstalled();
+            if (found != null) gitExtensionsPath.Text = found;
+            else MessageBox.Show(this, "Git Extensions was not found in the standard installation folders. Browse to GitExtensions.exe.", Title,
+                MessageBoxButton.OK, MessageBoxImage.Information);
+        };
+    }
 
     private void Add(StackPanel stack, string name, string description, ToolSettings target, string kind)
     {
