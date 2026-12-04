@@ -6,8 +6,13 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <Version>0.1.0</Version>
+    <ApplicationIcon>Assets\BadWolfRepoSync.ico</ApplicationIcon>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
   </PropertyGroup>
   <ItemGroup><ProjectReference Include="..\BadWolfRepoSync.Core\BadWolfRepoSync.Core.csproj" /></ItemGroup>
   <ItemGroup><InternalsVisibleTo Include="BadWolfRepoSync.UiTests" /></ItemGroup>
+  <ItemGroup>
+    <Resource Include="Assets\BadWolfRepoSync.ico" />
+    <Resource Include="Assets\BadWolfRepoSync.png" />
+  </ItemGroup>
 </Project>

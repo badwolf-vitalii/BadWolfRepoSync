@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using BadWolfRepoSync.Core;
 
 namespace BadWolfRepoSync.UiTests;
@@ -30,6 +31,19 @@ internal static class Program
             store.SaveSettings(settings);
 
             var window = new MainWindow(store);
+            Check(window.Icon is BitmapSource { PixelWidth: > 0, PixelHeight: > 0 }, "Main window uses packaged application icon");
+            Check(Find<Image>(window, "HeaderIcon").Source is BitmapSource { PixelWidth: 128, PixelHeight: 128 },
+                "Header uses high-resolution application icon");
+            var iconResource = System.Windows.Application.GetResourceStream(
+                new Uri("/BadWolfRepoSync;component/Assets/BadWolfRepoSync.ico", UriKind.Relative))
+                ?? throw new InvalidOperationException("Application icon resource missing");
+            using (var stream = iconResource.Stream)
+            {
+                var decoder = new IconBitmapDecoder(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+                var actualSizes = decoder.Frames.Select(frame => frame.PixelWidth).OrderBy(size => size);
+                Check(actualSizes.SequenceEqual(new[] { 16, 20, 24, 32, 40, 48, 64, 128, 256 }) &&
+                    decoder.Frames.All(frame => frame.PixelWidth == frame.PixelHeight), "ICO has all nine Windows icon sizes");
+            }
             var table = Find<DataGrid>(window, "Changes");
             var github = Find<Button>(window, "GitHubGitExtensions");
             var azure = Find<Button>(window, "AzureGitExtensions");
@@ -63,6 +77,7 @@ internal static class Program
             Check(store.LoadSettings().DarkTheme, "Theme button persists dark preference");
             var dialog = new ToolsWindow(settings);
             Check(((SolidColorBrush)dialog.Background).Color == dark, "External tools inherit the dark palette");
+            Check(dialog.Icon is BitmapSource { PixelWidth: > 0, PixelHeight: > 0 }, "External tools use packaged application icon");
             dialog.Close();
             themeButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Check(((SolidColorBrush)window.Background).Color == light, "Restore light palette");
