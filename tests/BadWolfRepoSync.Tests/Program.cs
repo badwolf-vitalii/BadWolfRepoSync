@@ -64,6 +64,7 @@ try
     Check(final.Rows.Count == 0, "Mirror matches");
     Check(Read(github, "README.md") == github && Read(github, "src/bin/generated.dll") == "ignored", "Outside scope preserved");
     await Throws(() => engine.ScanAsync(new ProjectProfile { GitHubPath = github, AzurePath = github }, SyncDirection.GitHubToAzure), "Same root refused");
+    await TestPullAsync(root);
     Console.WriteLine("All integration checks passed.");
 }
 finally
@@ -100,7 +101,7 @@ static void Write(string root, string path, string content)
     Directory.CreateDirectory(Path.GetDirectoryName(target)!);
     File.WriteAllText(target, content);
 }
-static void Git(string root, params string[] args)
+static string Git(string root, params string[] args)
 {
     var info = new ProcessStartInfo("git") { WorkingDirectory = root, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
     foreach (var a in args) info.ArgumentList.Add(a);
@@ -109,4 +110,87 @@ static void Git(string root, params string[] args)
     string error = p.StandardError.ReadToEnd();
     p.WaitForExit();
     if (p.ExitCode != 0) throw new Exception(output + error);
+    return output.TrimEnd('\r', '\n');
+}
+
+static async Task TestPullAsync(string root)
+{
+    // All operations use temporary repositories and a local bare remote.
+    string remote = Path.Combine(root, "pull remote.git");
+    string seed = Path.Combine(root, "pull seed");
+    string local = Path.Combine(root, "pull working copy");
+    Directory.CreateDirectory(remote);
+    Directory.CreateDirectory(seed);
+    Git(remote, "init", "--bare", "-b", "main");
+    Git(seed, "init", "-b", "main");
+    Git(seed, "config", "user.email", "test@example.invalid");
+    Git(seed, "config", "user.name", "Test");
+    Git(seed, "config", "core.autocrlf", "false");
+    Write(seed, "src/shared.cs", "original");
+    Write(seed, "README.md", "old documentation");
+    Git(seed, "add", ".");
+    Git(seed, "commit", "-m", "initial");
+    Git(seed, "remote", "add", "origin", remote);
+    Git(seed, "push", "-u", "origin", "main");
+    Git(seed, "switch", "-c", "feature/sample");
+    Git(seed, "push", "-u", "origin", "feature/sample");
+    Git(root, "clone", "--branch", "feature/sample", remote, local);
+    Git(local, "config", "user.email", "test@example.invalid");
+    Git(local, "config", "user.name", "Test");
+    Git(local, "config", "core.autocrlf", "false");
+    Git(local, "branch", "-m", "local-feature");
+    Git(local, "config", "pull.rebase", "true");
+    Git(local, "config", "merge.autostash", "true");
+
+    string original = Git(local, "rev-parse", "HEAD");
+    Write(seed, "src/shared.cs", "remote update");
+    Write(seed, "README.md", "new documentation");
+    Git(seed, "add", ".");
+    Git(seed, "commit", "-m", "remote change");
+    Git(seed, "push");
+    string remoteHead = Git(seed, "rev-parse", "HEAD");
+    var result = await GitPullService.PullAsync(local);
+    Check(result.Updated && result.Branch == "local-feature" && result.Upstream == "origin/feature/sample" &&
+        result.PreviousHead == original && result.CurrentHead == remoteHead, "Pull fast-forwards active branch using its configured upstream");
+    Check(Git(local, "branch", "--show-current") == "local-feature" &&
+        Git(local, "rev-parse", "HEAD") == remoteHead &&
+        Read(local, "src/shared.cs") == "remote update" && Read(local, "README.md") == "new documentation",
+        "Pull updates entire repository without switching branches");
+    Check(!(await GitPullService.PullAsync(local)).Updated, "Already up-to-date pull");
+
+    Write(seed, "src/shared.cs", "another remote update");
+    Git(seed, "add", ".");
+    Git(seed, "commit", "-m", "second remote change");
+    Git(seed, "push");
+    Write(local, "src/shared.cs", "local uncommitted change");
+    await Throws(() => GitPullService.PullAsync(local), "Pull refuses tracked local changes");
+    Check(Read(local, "src/shared.cs") == "local uncommitted change" &&
+        Git(local, "rev-parse", "HEAD") == remoteHead && Git(local, "stash", "list") == "",
+        "Dirty pull preserves working tree, commit and stash list");
+    Git(local, "restore", "src/shared.cs");
+    Write(local, "local-only.txt", "untracked");
+    await Throws(() => GitPullService.PullAsync(local), "Pull refuses untracked files");
+    Check(Read(local, "local-only.txt") == "untracked", "Untracked file preserved");
+    File.Delete(Path.Combine(local, "local-only.txt"));
+    Check((await GitPullService.PullAsync(local)).Updated, "Pull succeeds after local changes are resolved");
+
+    Write(local, "src/local.cs", "local commit");
+    Git(local, "add", ".");
+    Git(local, "commit", "-m", "local commit");
+    string localHead = Git(local, "rev-parse", "HEAD");
+    Write(seed, "src/remote.cs", "remote commit");
+    Git(seed, "add", ".");
+    Git(seed, "commit", "-m", "diverging remote commit");
+    Git(seed, "push");
+    await Throws(() => GitPullService.PullAsync(local), "Pull refuses divergent history despite pull.rebase=true");
+    Check(Git(local, "rev-parse", "HEAD") == localHead && Read(local, "src/local.cs") == "local commit" &&
+        !File.Exists(Path.Combine(local, "src/remote.cs")) && Git(local, "status", "--porcelain") == "",
+        "Divergent pull preserves local commit and clean working tree");
+
+    Git(local, "switch", "-c", "no-upstream");
+    await Throws(() => GitPullService.PullAsync(local), "Pull refuses branch without upstream");
+    Git(local, "checkout", "--detach");
+    await Throws(() => GitPullService.PullAsync(local), "Pull refuses detached HEAD");
+    await Throws(() => GitPullService.PullAsync(Path.Combine(local, "src")), "Pull refuses a repository subdirectory");
+    await Throws(() => GitPullService.PullAsync(""), "Pull refuses an empty repository path");
 }

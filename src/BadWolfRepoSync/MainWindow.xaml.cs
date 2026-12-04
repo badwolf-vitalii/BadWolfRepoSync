@@ -35,7 +35,7 @@ public partial class MainWindow : Window
         engine = new SyncEngine(store);
         UpdateThemeButton();
         RefreshProfiles(settings.LastProfileId);
-        RefreshGitExtensionsButtons();
+        RefreshRepositoryButtons();
     }
     private void RefreshProfiles(Guid? id)
     {
@@ -55,7 +55,7 @@ public partial class MainWindow : Window
         AzurePath.Text = p.AzurePath;
         IgnoreRules.Text = p.IgnoreRules;
         UpdateProjectSettingsLabel();
-        RefreshGitExtensionsButtons();
+        RefreshRepositoryButtons();
         ClearPlan();
     }
     private ProjectProfile Current() => new()
@@ -127,27 +127,53 @@ public partial class MainWindow : Window
         UpdateProjectSettingsLabel();
     }
 
-    private void WindowActivated(object? sender, EventArgs e) => RefreshGitExtensionsButtons();
+    private void WindowActivated(object? sender, EventArgs e) => RefreshRepositoryButtons();
 
-    private void RefreshGitExtensionsButtons()
+    private void RefreshRepositoryButtons()
     {
-        if (GitHubGitExtensions == null || AzureGitExtensions == null) return;
+        if (GitHubPullButton == null || GitHubGitExtensions == null || AzureGitExtensions == null) return;
         bool available = GitExtensionsLauncher.IsAvailable(settings.GitExtensionsPath);
+        bool githubExists = Directory.Exists(GitHubPath.Text.Trim());
+        bool azureExists = Directory.Exists(AzurePath.Text.Trim());
         GitHubGitExtensions.Visibility = AzureGitExtensions.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
-        GitHubGitExtensions.IsEnabled = !string.IsNullOrWhiteSpace(GitHubPath.Text);
-        AzureGitExtensions.IsEnabled = !string.IsNullOrWhiteSpace(AzurePath.Text);
+        GitHubGitExtensions.IsEnabled = GitHubOpenButton.IsEnabled = githubExists;
+        AzureGitExtensions.IsEnabled = AzureOpenButton.IsEnabled = azureExists;
+        GitHubPullButton.IsEnabled = githubExists;
     }
 
     private void RepositoryInputChanged(object sender, TextChangedEventArgs e)
     {
         if (!IsLoaded || loading || Changes == null) return;
-        RefreshGitExtensionsButtons();
+        RefreshRepositoryButtons();
         if (plan != null)
         {
             ClearPlan();
             Status.Text = "Repository settings changed. Scan again.";
         }
     }
+
+    private async void PullGitHub(object sender, RoutedEventArgs e) => await RunAsync(async () =>
+    {
+        // A pull can change any tracked file, including those outside src.
+        // Never allow applying a scan taken before the Git operation.
+        ClearPlan();
+        ScanSummary.Text = "Pull in progress...";
+        Status.Text = "Pulling the active GitHub branch...";
+        try
+        {
+            var result = await GitPullService.PullAsync(GitHubPath.Text);
+            string message = result.Updated
+                ? $"Pull completed: {result.Branch} ← {result.Upstream} ({result.PreviousHead[..7]} → {result.CurrentHead[..7]})."
+                : $"Pull completed: {result.Branch} ← {result.Upstream}. No new commits integrated.";
+            Status.Text = message + " Scan again.";
+            ScanSummary.Text = "Pull completed. Scan again.";
+        }
+        catch
+        {
+            ScanSummary.Text = "Pull failed. Scan again before synchronizing.";
+            throw;
+        }
+    });
 
     private void OpenGitHubInGitExtensions(object sender, RoutedEventArgs e) =>
         Run(() => GitExtensionsLauncher.Open(settings.GitExtensionsPath, GitHubPath.Text));
@@ -341,7 +367,7 @@ public partial class MainWindow : Window
         var window = new ToolsWindow(settings) { Owner = this };
         if (window.ShowDialog() == true)
         {
-            RefreshGitExtensionsButtons();
+            RefreshRepositoryButtons();
             store.SaveSettings(settings);
         }
     });

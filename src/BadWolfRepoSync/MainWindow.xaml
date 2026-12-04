@@ -6,6 +6,26 @@
         Title="BadWolfRepoSync" Height="820" Width="1280" MinWidth="960" MinHeight="570"
         WindowStartupLocation="CenterScreen" Activated="WindowActivated">
     <Window.Resources>
+        <Style x:Key="RepositoryActionButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Width" Value="34"/>
+            <Setter Property="Height" Value="30"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="ToolTipService.ShowOnDisabled" Value="True"/>
+        </Style>
+        <Style x:Key="RepositoryActionIcon" TargetType="Path">
+            <Setter Property="Width" Value="17"/>
+            <Setter Property="Height" Value="17"/>
+            <Setter Property="Stretch" Value="Uniform"/>
+            <Setter Property="Stroke" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"/>
+            <Setter Property="StrokeThickness" Value="1.7"/>
+            <Setter Property="StrokeStartLineCap" Value="Round"/>
+            <Setter Property="StrokeEndLineCap" Value="Round"/>
+            <Setter Property="StrokeLineJoin" Value="Round"/>
+        </Style>
+        <Geometry x:Key="BrowseIcon">M 2,7 V 4 Q 2,3 3,3 H 8 L 10,5 H 20 Q 21,5 21,6 V 9 M 2,7 V 19 Q 2,20 3,20 H 10 M 15.5,10 A 4,4 0 1 1 15.5,18 A 4,4 0 1 1 15.5,10 M 18.5,17 L 22,21</Geometry>
+        <Geometry x:Key="OpenFolderIcon">M 2,19 V 5 Q 2,4 3,4 H 8 L 10,6 H 19 Q 20,6 20,7 V 9 M 2,19 L 6,10 H 23 L 19,19 Z</Geometry>
+        <Geometry x:Key="GitExtensionsIcon">M 5,7 V 17 M 5,13 C 5,8 18,15 18,7 M 5,3 A 2,2 0 1 1 5,7 A 2,2 0 1 1 5,3 M 5,17 A 2,2 0 1 1 5,21 A 2,2 0 1 1 5,17 M 18,3 A 2,2 0 1 1 18,7 A 2,2 0 1 1 18,3</Geometry>
+        <Geometry x:Key="PullIcon">M 12,2 V 15 M 6,9 L 12,15 L 18,9 M 3,16 V 20 Q 3,21 4,21 H 20 Q 21,21 21,20 V 16</Geometry>
         <Style x:Key="StatusBadgeStyle" TargetType="Border">
             <Setter Property="Background" Value="{DynamicResource NeutralBadgeBrush}"/>
             <Setter Property="TextElement.Foreground" Value="{DynamicResource MutedBrush}"/>
@@ -116,10 +136,24 @@
                              TextChanged="RepositoryInputChanged" AutomationProperties.Name="GitHub repository root"
                              ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
                     <StackPanel Grid.Row="1" Grid.Column="2" Orientation="Horizontal" Margin="0,6,0,0">
-                        <Button Content="Browse..." Click="BrowseGitHub"/>
-                        <Button Content="Open folder" Click="OpenGitHub"/>
-                        <Button x:Name="GitHubGitExtensions" Content="Git Extensions" Click="OpenGitHubInGitExtensions"
-                                Visibility="Collapsed" ToolTip="Open GitHub repository in Git Extensions" Margin="0"/>
+                        <Button x:Name="GitHubBrowseButton" Style="{StaticResource RepositoryActionButton}" Click="BrowseGitHub"
+                                ToolTip="Browse for GitHub repository" AutomationProperties.Name="Browse for GitHub repository">
+                            <Path Style="{StaticResource RepositoryActionIcon}" Data="{StaticResource BrowseIcon}"/>
+                        </Button>
+                        <Button x:Name="GitHubOpenButton" Style="{StaticResource RepositoryActionButton}" Click="OpenGitHub"
+                                ToolTip="Open GitHub folder" AutomationProperties.Name="Open GitHub folder">
+                            <Path Style="{StaticResource RepositoryActionIcon}" Data="{StaticResource OpenFolderIcon}"/>
+                        </Button>
+                        <Button x:Name="GitHubGitExtensions" Style="{StaticResource RepositoryActionButton}" Click="OpenGitHubInGitExtensions"
+                                Visibility="Collapsed" ToolTip="Open GitHub repository in Git Extensions"
+                                AutomationProperties.Name="Open GitHub repository in Git Extensions">
+                            <Path Style="{StaticResource RepositoryActionIcon}" Data="{StaticResource GitExtensionsIcon}"/>
+                        </Button>
+                        <Button x:Name="GitHubPullButton" Style="{StaticResource RepositoryActionButton}" Click="PullGitHub"
+                                IsEnabled="False" Margin="0" ToolTip="Pull the active GitHub branch from its upstream (fast-forward only)"
+                                AutomationProperties.Name="Pull active GitHub branch">
+                            <Path Style="{StaticResource RepositoryActionIcon}" Data="{StaticResource PullIcon}"/>
+                        </Button>
                     </StackPanel>
 
                     <StackPanel Grid.Row="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,6,8,0">
@@ -130,10 +164,19 @@
                              TextChanged="RepositoryInputChanged" AutomationProperties.Name="Azure repository root"
                              ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
                     <StackPanel Grid.Row="2" Grid.Column="2" Orientation="Horizontal" Margin="0,6,0,0">
-                        <Button Content="Browse..." Click="BrowseAzure"/>
-                        <Button Content="Open folder" Click="OpenAzure"/>
-                        <Button x:Name="AzureGitExtensions" Content="Git Extensions" Click="OpenAzureInGitExtensions"
-                                Visibility="Collapsed" ToolTip="Open Azure repository in Git Extensions" Margin="0"/>
+                        <Button x:Name="AzureBrowseButton" Style="{StaticResource RepositoryActionButton}" Click="BrowseAzure"
+                                ToolTip="Browse for Azure repository" AutomationProperties.Name="Browse for Azure repository">
+                            <Path Style="{StaticResource RepositoryActionIcon}" Data="{StaticResource BrowseIcon}"/>
+                        </Button>
+                        <Button x:Name="AzureOpenButton" Style="{StaticResource RepositoryActionButton}" Click="OpenAzure"
+                                ToolTip="Open Azure folder" AutomationProperties.Name="Open Azure folder">
+                            <Path Style="{StaticResource RepositoryActionIcon}" Data="{StaticResource OpenFolderIcon}"/>
+                        </Button>
+                        <Button x:Name="AzureGitExtensions" Style="{StaticResource RepositoryActionButton}" Click="OpenAzureInGitExtensions"
+                                Visibility="Collapsed" ToolTip="Open Azure repository in Git Extensions"
+                                AutomationProperties.Name="Open Azure repository in Git Extensions" Margin="0">
+                            <Path Style="{StaticResource RepositoryActionIcon}" Data="{StaticResource GitExtensionsIcon}"/>
+                        </Button>
                     </StackPanel>
 
                     <TextBlock Grid.Row="3" Text="Ignore patterns" Style="{StaticResource FieldLabelStyle}" VerticalAlignment="Center" Margin="0,6,8,0"/>
