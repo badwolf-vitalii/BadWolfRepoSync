@@ -26,6 +26,7 @@
         <Geometry x:Key="OpenFolderIcon">M 2,19 V 5 Q 2,4 3,4 H 8 L 10,6 H 19 Q 20,6 20,7 V 9 M 2,19 L 6,10 H 23 L 19,19 Z</Geometry>
         <Geometry x:Key="GitExtensionsIcon">M 5,7 V 17 M 5,13 C 5,8 18,15 18,7 M 5,3 A 2,2 0 1 1 5,7 A 2,2 0 1 1 5,3 M 5,17 A 2,2 0 1 1 5,21 A 2,2 0 1 1 5,17 M 18,3 A 2,2 0 1 1 18,7 A 2,2 0 1 1 18,3</Geometry>
         <Geometry x:Key="PullIcon">M 12,2 V 15 M 6,9 L 12,15 L 18,9 M 3,16 V 20 Q 3,21 4,21 H 20 Q 21,21 21,20 V 16</Geometry>
+        <Geometry x:Key="PullAndSyncIcon">M 6,2 V 13 M 2,9 L 6,13 L 10,9 M 3,18 H 21 M 16,13 L 21,18 L 16,23</Geometry>
         <Style x:Key="StatusBadgeStyle" TargetType="Border">
             <Setter Property="Background" Value="{DynamicResource NeutralBadgeBrush}"/>
             <Setter Property="TextElement.Foreground" Value="{DynamicResource MutedBrush}"/>
@@ -150,9 +151,15 @@
                             <Path Style="{StaticResource RepositoryActionIcon}" Data="{StaticResource GitExtensionsIcon}"/>
                         </Button>
                         <Button x:Name="GitHubPullButton" Style="{StaticResource RepositoryActionButton}" Click="PullGitHub"
-                                IsEnabled="False" Margin="0" ToolTip="Pull the active GitHub branch from its upstream (fast-forward only)"
+                                IsEnabled="False" ToolTip="Pull the active GitHub branch from its upstream (fast-forward only)"
                                 AutomationProperties.Name="Pull active GitHub branch">
                             <Path Style="{StaticResource RepositoryActionIcon}" Data="{StaticResource PullIcon}"/>
+                        </Button>
+                        <Button x:Name="GitHubPullAndSyncButton" Style="{StaticResource RepositoryActionButton}" Click="PullAndSyncGitHub"
+                                IsEnabled="False" Margin="0"
+                                ToolTip="Pull &amp; Sync — pull the active GitHub branch and scan GitHub → Azure. Review and apply changes manually."
+                                AutomationProperties.Name="Pull &amp; Sync">
+                            <Path Style="{StaticResource RepositoryActionIcon}" Data="{StaticResource PullAndSyncIcon}"/>
                         </Button>
                     </StackPanel>
 

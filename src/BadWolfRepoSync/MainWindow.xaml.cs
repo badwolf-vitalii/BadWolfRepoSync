@@ -131,7 +131,7 @@ public partial class MainWindow : Window
 
     private void RefreshRepositoryButtons()
     {
-        if (GitHubPullButton == null || GitHubGitExtensions == null || AzureGitExtensions == null) return;
+        if (GitHubPullButton == null || GitHubPullAndSyncButton == null || GitHubGitExtensions == null || AzureGitExtensions == null) return;
         bool available = GitExtensionsLauncher.IsAvailable(settings.GitExtensionsPath);
         bool githubExists = Directory.Exists(GitHubPath.Text.Trim());
         bool azureExists = Directory.Exists(AzurePath.Text.Trim());
@@ -139,6 +139,15 @@ public partial class MainWindow : Window
         GitHubGitExtensions.IsEnabled = GitHubOpenButton.IsEnabled = githubExists;
         AzureGitExtensions.IsEnabled = AzureOpenButton.IsEnabled = azureExists;
         GitHubPullButton.IsEnabled = githubExists;
+        GitHubPullAndSyncButton.IsEnabled = CanPullAndSync(GitHubPath.Text, AzurePath.Text);
+    }
+
+    private static bool CanPullAndSync(string githubPath, string azurePath)
+    {
+        if (!Directory.Exists(githubPath.Trim()) || !Directory.Exists(azurePath.Trim())) return false;
+        string github = SafeFiles.Normalize(githubPath.Trim());
+        string azure = SafeFiles.Normalize(azurePath.Trim());
+        return !SafeFiles.Same(github, azure) && !SafeFiles.Inside(github, azure) && !SafeFiles.Inside(azure, github);
     }
 
     private void RepositoryInputChanged(object sender, TextChangedEventArgs e)
@@ -152,28 +161,61 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void PullGitHub(object sender, RoutedEventArgs e) => await RunAsync(async () =>
+    private async void PullGitHub(object sender, RoutedEventArgs e) =>
+        await RunAsync(() => PullGitHubAsync(scanAfterPull: false));
+
+    private async void PullAndSyncGitHub(object sender, RoutedEventArgs e) =>
+        await RunAsync(() => PullGitHubAsync(scanAfterPull: true));
+
+    internal async Task PullGitHubAsync(bool scanAfterPull)
     {
-        // A pull can change any tracked file, including those outside src.
-        // Never allow applying a scan taken before the Git operation.
+        if (scanAfterPull && !CanPullAndSync(GitHubPath.Text, AzurePath.Text))
+            throw new InvalidOperationException("Select two different, non-overlapping repository roots before using Pull & Sync.");
+
+        // Pull can modify any tracked file. Invalidate the old preview before
+        // starting; even a failed pull must never leave an applicable stale plan.
         ClearPlan();
         ScanSummary.Text = "Pull in progress...";
         Status.Text = "Pulling the active GitHub branch...";
+        GitPullResult result;
         try
         {
-            var result = await GitPullService.PullAsync(GitHubPath.Text);
-            string message = result.Updated
-                ? $"Pull completed: {result.Branch} ← {result.Upstream} ({result.PreviousHead[..7]} → {result.CurrentHead[..7]})."
-                : $"Pull completed: {result.Branch} ← {result.Upstream}. No new commits integrated.";
-            Status.Text = message + " Scan again.";
-            ScanSummary.Text = "Pull completed. Scan again.";
+            result = await GitPullService.PullAsync(GitHubPath.Text);
         }
         catch
         {
             ScanSummary.Text = "Pull failed. Scan again before synchronizing.";
             throw;
         }
-    });
+
+        string message = result.Updated
+            ? $"Pull completed: {result.Branch} ← {result.Upstream} ({result.PreviousHead[..7]} → {result.CurrentHead[..7]})."
+            : $"Pull completed: {result.Branch} ← {result.Upstream}. No new commits integrated.";
+
+        if (!scanAfterPull)
+        {
+            Status.Text = message + " Scan again.";
+            ScanSummary.Text = "Pull completed. Scan again.";
+            return;
+        }
+
+        // Scan even if no commits were integrated: Azure or the working
+        // trees may still differ. Use exactly the normal GitHub-to-Azure scan,
+        // with its safe selection rules, and leave Apply to the user.
+        try
+        {
+            ScanSummary.Text = "Pull completed. Scanning GitHub → Azure...";
+            await Scan(SyncDirection.GitHubToAzure);
+            Status.Text = message + " " + Status.Text +
+                (plan?.Rows.Count > 0 ? ". Review and apply selected changes." : "");
+        }
+        catch (Exception ex)
+        {
+            ClearPlan();
+            ScanSummary.Text = "Pull completed, but synchronization scan failed. Scan again.";
+            throw new InvalidOperationException("Pull completed, but synchronization scan failed.\n" + ex.Message, ex);
+        }
+    }
 
     private void OpenGitHubInGitExtensions(object sender, RoutedEventArgs e) =>
         Run(() => GitExtensionsLauncher.Open(settings.GitExtensionsPath, GitHubPath.Text));
