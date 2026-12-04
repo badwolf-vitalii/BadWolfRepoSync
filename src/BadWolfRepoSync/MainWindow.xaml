@@ -240,9 +240,12 @@
                         <TextBlock Text="Filter" Style="{StaticResource FieldLabelStyle}" VerticalAlignment="Center" Margin="0,0,8,0"/>
                         <TextBox x:Name="Filter" Grid.Column="1" TextChanged="FilterChanged" AutomationProperties.Name="Filter changes" Margin="0,0,8,0" Height="30"/>
                         <StackPanel Grid.Column="2" Orientation="Horizontal">
-                            <Button Content="Select safe" Click="SelectRecommended"/>
-                            <Button Content="Select all applicable" Click="SelectAll"/>
-                            <Button Content="Clear selection" Click="ClearSelection" Margin="0"/>
+                            <Button x:Name="SelectSafeButton" Content="Select safe" Click="SelectRecommended"
+                                    ToolTip="Select recommended files among the visible rows only."/>
+                            <Button x:Name="SelectAllButton" Content="Select all applicable" Click="SelectAll"
+                                    ToolTip="Select applicable files among the visible rows only."/>
+                            <Button x:Name="DeselectAllButton" Content="Deselect all" Click="ClearSelection" Margin="0"
+                                    ToolTip="Deselect every file, including those hidden by the filter."/>
                         </StackPanel>
                     </Grid>
                     <DataGrid x:Name="Changes" Grid.Row="2" AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False"

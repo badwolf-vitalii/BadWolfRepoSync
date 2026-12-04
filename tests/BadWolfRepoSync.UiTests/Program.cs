@@ -141,6 +141,8 @@ internal static class Program
             Check(((SolidColorBrush)restored.Background).Color == dark, "Saved dark theme restored at startup");
             restored.Close();
             TestPullAndSync(root);
+            TestLastActiveProfile(root);
+            TestFilteredSelection(root);
             Console.WriteLine("All WPF smoke checks passed.");
         }
         finally
@@ -230,6 +232,126 @@ internal static class Program
             ExpectFailure(() => Pull(true));
             Check(summary.Text.Contains("Pull completed, but synchronization scan failed"),
                 "Overlapping roots are rejected before starting another pull");
+        }
+        finally { window.Close(); }
+    }
+
+    private static void TestLastActiveProfile(string root)
+    {
+        var store = new LocalStore(Path.Combine(root, "profile-restore-store"));
+        var first = new ProjectProfile { Name = "First profile", GitHubPath = Path.Combine(root, "first") };
+        var second = new ProjectProfile { Name = "Second profile", GitHubPath = Path.Combine(root, "second") };
+        store.SaveSettings(new AppSettings { Profiles = new() { first, second }, LastProfileId = first.Id });
+        var window = new MainWindow(store);
+        var profiles = Find<ComboBox>(window, "Profiles");
+        Check((profiles.SelectedItem as ProjectProfile)?.Id == first.Id, "Initial saved profile restored");
+        profiles.SelectedItem = profiles.Items.OfType<ProjectProfile>().Single(p => p.Id == second.Id);
+        Check(store.LoadSettings().LastProfileId == second.Id, "Selecting a profile persists it without Save profile");
+        window.Close();
+
+        var reopened = new MainWindow(store);
+        try
+        {
+            var restored = Find<ComboBox>(reopened, "Profiles");
+            Check((restored.SelectedItem as ProjectProfile)?.Id == second.Id &&
+                Find<TextBox>(reopened, "GitHubPath").Text == second.GitHubPath &&
+                Find<TextBox>(reopened, "ProfileName").Text == second.Name, "Next launch restores last active profile and its settings");
+            restored.SelectedItem = restored.Items.OfType<ProjectProfile>().Single(p => p.Id == first.Id);
+            Check(store.LoadSettings().LastProfileId == first.Id, "Switching back updates the remembered profile");
+        }
+        finally { reopened.Close(); }
+    }
+
+    private static void TestFilteredSelection(string root)
+    {
+        string github = Path.Combine(root, "filtered github");
+        string azure = Path.Combine(root, "filtered azure");
+        foreach (string repo in new[] { github, azure })
+        {
+            Directory.CreateDirectory(Path.Combine(repo, "src"));
+            Git(repo, "init", "-b", "main");
+            Git(repo, "config", "user.email", "test@example.invalid");
+            Git(repo, "config", "user.name", "Test");
+            Git(repo, "config", "core.autocrlf", "false");
+            File.WriteAllText(Path.Combine(repo, "src", "visible-modified.cs"), "original");
+            File.WriteAllText(Path.Combine(repo, "src", "hidden-modified.cs"), "original");
+            Git(repo, "add", ".");
+            Git(repo, "commit", "-m", "initial");
+        }
+
+        var store = new LocalStore(Path.Combine(root, "filtered-store"));
+        var profile = new ProjectProfile { Name = "Filtered selection fixture", GitHubPath = github, AzurePath = azure };
+        store.SaveSettings(new AppSettings { Profiles = new() { profile }, LastProfileId = profile.Id });
+        var window = new MainWindow(store);
+        var table = Find<DataGrid>(window, "Changes");
+        var filter = Find<TextBox>(window, "Filter");
+        var apply = Find<Button>(window, "ApplyButton");
+        var summary = Find<TextBlock>(window, "SelectionSummary");
+        void Click(string name) => Find<Button>(window, name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        ChangeRow[] AllRows() => ((IEnumerable<ChangeRow>)table.ItemsSource).ToArray();
+        ChangeRow[] VisibleRows() => table.Items.OfType<ChangeRow>().ToArray();
+        void Scan(SyncDirection direction) => Complete(() => window.Scan(direction));
+
+        try
+        {
+            Scan(SyncDirection.GitHubToAzure);
+            File.WriteAllText(Path.Combine(github, "src", "visible-modified.cs"), "updated visible");
+            File.WriteAllText(Path.Combine(github, "src", "hidden-modified.cs"), "updated hidden");
+            File.WriteAllText(Path.Combine(github, "src", "visible-new.cs"), "new");
+            File.WriteAllText(Path.Combine(azure, "src", "visible-preserved.cs"), "preserve");
+            Scan(SyncDirection.GitHubToAzure);
+            Check(AllRows().Length == 4, "Filtered fixture includes applicable and preserved files");
+            Click("DeselectAllButton");
+            filter.Text = "visible";
+            Check(VisibleRows().Length == 3, "Filter changes the actual DataGrid view");
+            Click("SelectSafeButton");
+            Check(AllRows().Where(r => r.IsSelected).Select(r => r.RelativePath).SequenceEqual(new[] { "visible-modified.cs" }),
+                "Select safe only affects visible recommended files");
+            Click("SelectAllButton");
+            Check(AllRows().Count(r => r.IsSelected) == 2 &&
+                !AllRows().Single(r => r.RelativePath == "hidden-modified.cs").IsSelected &&
+                !AllRows().Single(r => r.RelativePath == "visible-preserved.cs").IsSelected,
+                "Select all applicable excludes hidden and non-applicable rows");
+            filter.Text = "";
+            Click("SelectAllButton");
+            filter.Text = "visible";
+            Check(summary.Text == "2 / 2 selected · 1 hidden selected" && apply.IsEnabled,
+                "Selection summary counts only visible applicable selections and reports hidden selections");
+            filter.Text = "no matching file";
+            Check(VisibleRows().Length == 0 && !apply.IsEnabled, "Apply is disabled when all selected files are hidden");
+            ExpectFailure(() => Complete(() => window.ApplySelectedAsync(_ => throw new Exception("Unexpected confirmation"))));
+            filter.Text = "visible";
+            Click("DeselectAllButton");
+            Check(AllRows().All(r => !r.IsSelected) && !apply.IsEnabled, "Deselect all clears hidden as well as visible files");
+
+            filter.Text = "";
+            Click("SelectAllButton");
+            filter.Text = "visible";
+            string? confirmation = null;
+            Complete(() => window.ApplySelectedAsync(message => { confirmation = message; return false; }));
+            Check(confirmation?.Contains("2 visible selected files") == true &&
+                File.ReadAllText(Path.Combine(azure, "src", "visible-modified.cs")) == "original",
+                "Confirmation reports only visible selection and cancellation writes nothing");
+            Complete(() => window.ApplySelectedAsync(_ => true));
+            Check(File.ReadAllText(Path.Combine(azure, "src", "visible-modified.cs")) == "updated visible" &&
+                File.ReadAllText(Path.Combine(azure, "src", "visible-new.cs")) == "new" &&
+                File.ReadAllText(Path.Combine(azure, "src", "hidden-modified.cs")) == "original" &&
+                File.ReadAllText(Path.Combine(azure, "src", "visible-preserved.cs")) == "preserve",
+                "Apply writes only checked visible files and preserves hidden and non-applicable files");
+            var transaction = store.History().Single();
+            Check(transaction.Items.Select(i => i.RelativePath).OrderBy(p => p).SequenceEqual(new[] { "visible-modified.cs", "visible-new.cs" }),
+                "Transaction and backup contain only visible selected files");
+
+            filter.Text = "";
+            Scan(SyncDirection.AzureToGitHub);
+            Check(AllRows().Length == 2 && apply.IsEnabled, "Full refresh available with all differences visible and selected");
+            filter.Text = "hidden-modified";
+            Check(!apply.IsEnabled && apply.ToolTip.ToString()!.Contains("filter"), "Full refresh disabled when the filter hides differences");
+            ExpectFailure(() => Complete(() => window.ApplySelectedAsync(_ => throw new Exception("Unexpected confirmation"))));
+            Check(File.ReadAllText(Path.Combine(github, "src", "hidden-modified.cs")) == "updated hidden" &&
+                !File.Exists(Path.Combine(github, "src", "visible-preserved.cs")), "Filtered mirror rejection makes no changes");
+            filter.Text = "";
+            Check(apply.IsEnabled, "Clearing the filter restores full refresh availability");
         }
         finally { window.Close(); }
     }

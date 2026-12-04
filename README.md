@@ -10,9 +10,11 @@ Install .NET 8 SDK, Git for Windows (available on PATH), and optionally Beyond C
 dotnet run --project src/BadWolfRepoSync/BadWolfRepoSync.csproj
 ```
 
-Select the two **repository roots**, not their src folders. Name and save the profile. Select a direction, scan, review the differences, and apply. The branch names appear in the preview. Commit and push manually using your usual Git client.
+Select the two **repository roots**, not their src folders. Name and save the profile. The last active saved profile is remembered when you select it and restored on the next launch, without needing to save the profile again. Select a direction, scan, review the differences, and apply. The branch names appear in the preview. Commit and push manually using your usual Git client.
 
 Use **Hide project settings** to maximize the changes table; click **Show project settings** to edit the profile again. While focused on a change row, **Space** toggles its checkbox (if the change is applicable) and **Enter** opens the same diff as a double-click. The theme button in the header switches between light and dark immediately and remembers your preference.
+
+The changes filter limits **Select safe**, **Select all applicable** and **Apply selected changes** to the rows matching the filter (including rows below the current scroll position). Selected files hidden by the filter remain checked, but are not applied; the selection counter shows visible selections and reports hidden selections separately. **Deselect all** clears every checkbox, even for hidden files. For a full Azure → GitHub refresh, all differences must be visible, applicable and selected; clear any restrictive filter first. Partial mirrors are not allowed.
 
 To open repositories in **Git Extensions**, configure its executable path in **External tools → Git Extensions**. Use **Detect** for standard installation folders or **Browse** to select GitExtensions.exe manually. When the executable exists, each repository root has its own Git Extensions icon button. The compact repository action icons have tooltips for Browse, Open folder, Git Extensions and (GitHub only) Pull and Pull & Sync.
 

@@ -130,6 +130,9 @@ public sealed class SyncEngine
         if (profile.IgnoreRules != plan.IgnoreRules || selection.Any(r => !r.CanApply || !plan.Rows.Contains(r)) ||
             selection.Select(r => r.RelativePath).Distinct(StringComparer.OrdinalIgnoreCase).Count() != selection.Count)
             throw new InvalidOperationException("Invalid or outdated selection; scan again.");
+        if (plan.Direction == SyncDirection.AzureToGitHub &&
+            (selection.Count != plan.Rows.Count || plan.Rows.Any(r => !r.CanApply || r.MergedFile != null)))
+            throw new InvalidOperationException("Full refresh requires all differences to be applicable and included, with no merge results.");
         var pair = await ReadPair(profile);
         if (pair.Key != plan.Pair.Key) throw new InvalidOperationException("Repository roots or branches changed; scan again.");
         return await Task.Run(() =>

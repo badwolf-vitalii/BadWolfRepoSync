@@ -59,6 +59,9 @@ try
     Check(Read(azure, "src/shared.cs") == "original" && Read(azure, "src/deleted.cs") == "delete me" && !File.Exists(Path.Combine(azure, "src/new.cs")), "Undo");
     var mirror = await engine.ScanAsync(profile, SyncDirection.AzureToGitHub);
     Check(mirror.Rows.All(r => r.IsSelected), "Mirror selects differences");
+    Check(mirror.Rows.Count > 1, "Mirror fixture has multiple differences");
+    await Throws(() => engine.ApplyAsync(profile, mirror, mirror.Rows.Take(1).ToArray()), "Engine refuses partial mirror");
+    Check(Read(github, "src/shared.cs") == "updated" && Read(github, "src/new.cs") == "new", "Rejected partial mirror preserves GitHub");
     await engine.ApplyAsync(profile, mirror, mirror.Rows);
     var final = await engine.ScanAsync(profile, SyncDirection.AzureToGitHub);
     Check(final.Rows.Count == 0, "Mirror matches");
