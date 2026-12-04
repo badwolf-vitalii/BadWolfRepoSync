@@ -1,5 +1,6 @@
 using System.IO;
 using System.Diagnostics;
+using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
@@ -17,11 +18,15 @@ public partial class MainWindow : Window
     private ScanPlan? plan;
     private bool busy;
     private bool loading;
+    private bool updatingSelection;
     private Guid profileId = Guid.NewGuid();
 
     public MainWindow()
     {
         InitializeComponent();
+        var version = typeof(MainWindow).Assembly.GetName().Version;
+        VersionLabel.Text = version == null ? "v?" : $"v{version.Major}.{version.Minor}.{Math.Max(0, version.Build)}";
+        Title = $"BadWolfRepoSync {VersionLabel.Text}";
         engine = new SyncEngine(store);
         settings = store.LoadSettings();
         RefreshProfiles(settings.LastProfileId);
@@ -52,9 +57,14 @@ public partial class MainWindow : Window
     };
     private void ClearPlan()
     {
+        if (plan != null)
+            foreach (var row in plan.Rows)
+                row.PropertyChanged -= RowChanged;
         plan = null;
         Changes.ItemsSource = null;
-        ScanSummary.Text = "Scan required.";
+        ScanSummary.Text = "Choose a project and scan its src directories.";
+        ApplyButton.Content = "Apply selected changes";
+        UpdateSelectionSummary();
     }
     private void ProfileChanged(object sender, SelectionChangedEventArgs e)
     {
@@ -117,11 +127,15 @@ public partial class MainWindow : Window
         ClearPlan();
         Status.Text = "Scanning...";
         plan = await engine.ScanAsync(Current(), direction);
+        foreach (var row in plan.Rows) row.PropertyChanged += RowChanged;
         Changes.ItemsSource = plan.Rows;
         FilterChanged(this, null!);
-        ScanSummary.Text = $"{direction} | GitHub: {plan.Pair.GitHub.Branch} | Azure: {plan.Pair.Azure.Branch} | {plan.EqualCount} identical | {plan.Rows.Count} differences";
-        Status.Text = string.Join(" | ", plan.Rows.GroupBy(r => r.Kind).Select(g => $"{g.Key}: {g.Count()}"));
+        string directionLabel = direction == SyncDirection.AzureToGitHub ? "Azure → GitHub" : "GitHub → Azure";
+        ScanSummary.Text = $"{directionLabel}  ·  GitHub: {plan.Pair.GitHub.Branch}  ·  Azure: {plan.Pair.Azure.Branch}  ·  {plan.EqualCount} identical  ·  {plan.Rows.Count} differences";
+        Status.Text = plan.Rows.Count == 0 ? "No differences found. The source files are up to date." :
+            string.Join("  ·  ", plan.Rows.GroupBy(r => r.Kind).Select(g => $"{g.Key}: {g.Count()}"));
         ApplyButton.Content = direction == SyncDirection.AzureToGitHub ? "Refresh GitHub src" : "Apply selected changes";
+        UpdateSelectionSummary();
     }
     private async void ScanToAzure(object sender, RoutedEventArgs e) => await RunAsync(() => Scan(SyncDirection.GitHubToAzure));
     private async void ScanToGitHub(object sender, RoutedEventArgs e) => await RunAsync(() => Scan(SyncDirection.AzureToGitHub));
@@ -132,9 +146,37 @@ public partial class MainWindow : Window
         CollectionViewSource.GetDefaultView(Changes.ItemsSource).Filter = o => o is ChangeRow r &&
             (r.RelativePath.Contains(query, StringComparison.OrdinalIgnoreCase) || r.Kind.ToString().Contains(query, StringComparison.OrdinalIgnoreCase) || r.Reason.Contains(query, StringComparison.OrdinalIgnoreCase));
     }
-    private void SelectRecommended(object sender, RoutedEventArgs e) { if (plan != null) foreach (var r in plan.Rows) r.IsSelected = r.Recommended; }
-    private void SelectAll(object sender, RoutedEventArgs e) { if (plan != null) foreach (var r in plan.Rows) r.IsSelected = r.CanApply; }
-    private void ClearSelection(object sender, RoutedEventArgs e) { if (plan != null) foreach (var r in plan.Rows) r.IsSelected = false; }
+    private void RowChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (!updatingSelection && (e.PropertyName == nameof(ChangeRow.IsSelected) || e.PropertyName == nameof(ChangeRow.Action)))
+            UpdateSelectionSummary();
+    }
+
+    private void UpdateSelectionSummary()
+    {
+        int count = plan?.Rows.Count(r => r.IsSelected) ?? 0;
+        int applicable = plan?.Rows.Count(r => r.CanApply) ?? 0;
+        SelectionSummary.Text = $"{count} / {applicable} selected";
+        bool canApply = plan != null && count > 0;
+        if (plan?.Direction == SyncDirection.AzureToGitHub)
+            canApply &= plan.Rows.All(r => r.CanApply && r.IsSelected && r.MergedFile == null);
+        ApplyButton.IsEnabled = canApply;
+        ApplyButton.ToolTip = plan?.Direction == SyncDirection.AzureToGitHub && !canApply
+            ? "A full refresh requires all differences to be applicable and selected."
+            : "Apply the selected changes after confirmation.";
+    }
+
+    private void SetSelection(Func<ChangeRow, bool> predicate)
+    {
+        if (plan == null) return;
+        updatingSelection = true;
+        try { foreach (var row in plan.Rows) row.IsSelected = predicate(row); }
+        finally { updatingSelection = false; UpdateSelectionSummary(); }
+    }
+
+    private void SelectRecommended(object sender, RoutedEventArgs e) => SetSelection(r => r.Recommended);
+    private void SelectAll(object sender, RoutedEventArgs e) => SetSelection(r => r.CanApply);
+    private void ClearSelection(object sender, RoutedEventArgs e) => SetSelection(_ => false);
     private async void Apply(object sender, RoutedEventArgs e) => await RunAsync(async () =>
     {
         var p = plan ?? throw new InvalidOperationException("Scan first.");
@@ -213,12 +255,33 @@ public partial class MainWindow : Window
     });
     private void ShowHistory(object sender, RoutedEventArgs e) => Run(() =>
     {
-        var window = new Window { Owner = this, Title = "Synchronization history", Width = 900, Height = 450, WindowStartupLocation = WindowStartupLocation.CenterOwner };
-        var panel = new DockPanel { Margin = new Thickness(12) };
-        var open = new Button { Content = "Open backup directory" };
-        DockPanel.SetDock(open, Dock.Bottom); panel.Children.Add(open);
-        var list = new ListBox { ItemsSource = store.History(), DisplayMemberPath = "Summary" };
-        panel.Children.Add(list);
+        var window = new Window
+        {
+            Owner = this, Title = "Synchronization history", Width = 900, Height = 490,
+            MinWidth = 540, MinHeight = 340, WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Style = (Style)FindResource("AppWindowStyle")
+        };
+        var panel = new DockPanel { Margin = new Thickness(18) };
+        var heading = new StackPanel { Margin = new Thickness(0, 0, 0, 14) };
+        heading.Children.Add(new TextBlock { Text = "Synchronization history", FontSize = 22, FontWeight = FontWeights.SemiBold });
+        heading.Children.Add(new TextBlock { Text = "Review previous transfers and locate their local backups.",
+            Style = (Style)FindResource("HintStyle"), Margin = new Thickness(0, 4, 0, 0) });
+        DockPanel.SetDock(heading, Dock.Top); panel.Children.Add(heading);
+        var footer = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(0, 14, 0, 0) };
+        var open = new Button { Content = "Open backup directory", Style = (Style)FindResource("PrimaryButtonStyle"), IsEnabled = false };
+        var close = new Button { Content = "Close", IsCancel = true, Margin = new Thickness(0) };
+        footer.Children.Add(open); footer.Children.Add(close);
+        DockPanel.SetDock(footer, Dock.Bottom); panel.Children.Add(footer);
+        var history = store.History();
+        var list = new ListBox { ItemsSource = history, DisplayMemberPath = "Summary", BorderThickness = new Thickness(0) };
+        var card = new Border { Style = (Style)FindResource("CardStyle"), Padding = new Thickness(8) };
+        if (history.Count == 0)
+            card.Child = new TextBlock { Text = "No synchronization history yet.", Style = (Style)FindResource("HintStyle"),
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        else card.Child = list;
+        panel.Children.Add(card);
+        list.SelectionChanged += (_, _) => open.IsEnabled = list.SelectedItem is SyncTransaction;
         open.Click += (_, _) => Run(() => { if (list.SelectedItem is SyncTransaction t) OpenFolder(store.TransactionPath(t.Id)); });
         window.Content = panel; window.ShowDialog();
     });

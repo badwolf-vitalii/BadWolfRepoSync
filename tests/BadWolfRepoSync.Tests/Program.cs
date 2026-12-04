@@ -66,7 +66,21 @@ try
     await Throws(() => engine.ScanAsync(new ProjectProfile { GitHubPath = github, AzurePath = github }, SyncDirection.GitHubToAzure), "Same root refused");
     Console.WriteLine("All integration checks passed.");
 }
-finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+finally
+{
+    if (Directory.Exists(root))
+    {
+        // Git for Windows marks loose objects read-only. Clear that flag in the
+        // disposable fixture only, otherwise cleanup masks passing assertions.
+        foreach (string file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
+        {
+            var attributes = File.GetAttributes(file);
+            if ((attributes & FileAttributes.ReadOnly) != 0)
+                File.SetAttributes(file, attributes & ~FileAttributes.ReadOnly);
+        }
+        Directory.Delete(root, true);
+    }
+}
 
 static void Check(bool condition, string name)
 {

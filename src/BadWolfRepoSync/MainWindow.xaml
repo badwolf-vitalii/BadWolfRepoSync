@@ -1,64 +1,263 @@
-<Window x:Class="BadWolfRepoSync.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="BadWolfRepoSync" Height="740" Width="1200" MinWidth="850" MinHeight="540" WindowStartupLocation="CenterScreen">
- <DockPanel Margin="16">
-  <StackPanel DockPanel.Dock="Top">
-   <TextBlock Text="BadWolfRepoSync" FontSize="26" FontWeight="SemiBold" Margin="3,0,0,8"/>
-   <Grid>
-    <Grid.ColumnDefinitions><ColumnDefinition Width="110"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-    <Grid.RowDefinitions><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/></Grid.RowDefinitions>
-    <TextBlock Text="Profile" VerticalAlignment="Center"/>
-    <ComboBox x:Name="Profiles" Grid.Column="1" DisplayMemberPath="Name" SelectionChanged="ProfileChanged"/>
-    <Button Grid.Column="2" Content="New" Click="NewProfile"/><Button Grid.Column="3" Content="Save profile" Click="SaveProfile"/>
-    <TextBlock Grid.Row="1" Text="Profile name" VerticalAlignment="Center"/><TextBox x:Name="ProfileName" Grid.Row="1" Grid.Column="1"/>
-    <Button Grid.Row="1" Grid.Column="3" Content="Delete profile" Click="DeleteProfile"/>
-    <TextBlock Grid.Row="2" Text="GitHub root" VerticalAlignment="Center"/><TextBox x:Name="GitHubPath" Grid.Row="2" Grid.Column="1"/>
-    <Button Grid.Row="2" Grid.Column="2" Content="Browse..." Click="BrowseGitHub"/>
-    <Button Grid.Row="2" Grid.Column="3" Content="Open folder" Click="OpenGitHub"/>
-    <TextBlock Grid.Row="3" Text="Azure root" VerticalAlignment="Center"/><TextBox x:Name="AzurePath" Grid.Row="3" Grid.Column="1"/>
-    <Button Grid.Row="3" Grid.Column="2" Content="Browse..." Click="BrowseAzure"/>
-    <Button Grid.Row="3" Grid.Column="3" Content="Open folder" Click="OpenAzure"/>
-   </Grid>
-   <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="110"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-    <TextBlock Text="Ignore patterns" VerticalAlignment="Center"/><TextBox x:Name="IgnoreRules" Grid.Column="1" ToolTip="Semicolon-separated wildcards relative to src, or individual file/directory names"/>
-   </Grid>
-   <WrapPanel Margin="0,10,0,5">
-    <Button Content="Scan GitHub → Azure" Click="ScanToAzure"/>
-    <Button Content="Scan Azure → GitHub" Click="ScanToGitHub"/>
-    <Button Content="External tools..." Click="ConfigureTools"/>
-    <Button Content="History..." Click="ShowHistory"/>
-    <Button Content="Undo / recover last" Click="Undo"/>
-   </WrapPanel>
-   <TextBlock x:Name="ScanSummary" Margin="3,5" TextWrapping="Wrap" Text="Choose a project and scan its src directories."/>
-   <DockPanel Margin="0,4">
-    <TextBlock Text="Filter:" VerticalAlignment="Center" Margin="3"/>
-    <Button DockPanel.Dock="Right" Content="Select safe" Click="SelectRecommended"/>
-    <Button DockPanel.Dock="Right" Content="Select all applicable" Click="SelectAll"/>
-    <Button DockPanel.Dock="Right" Content="Clear selection" Click="ClearSelection"/>
-    <TextBox x:Name="Filter" TextChanged="FilterChanged"/>
-   </DockPanel>
-  </StackPanel>
-  <StackPanel DockPanel.Dock="Bottom">
-   <WrapPanel Margin="0,8,0,0">
-    <Button Content="Preview source" Click="PreviewSource"/>
-    <Button Content="Preview destination" Click="PreviewDestination"/>
-    <Button Content="Diff" Click="Diff"/>
-    <Button Content="Three-way merge..." Click="Merge"/>
-    <Button Content="Clear merge result" Click="ClearMerge"/>
-    <Button Content="Edit source" Click="EditSource"/>
-    <Button Content="Edit destination" Click="EditDestination"/>
-    <Button x:Name="ApplyButton" Content="Apply selected changes" Click="Apply" Background="#2265A8" Foreground="White"/>
-   </WrapPanel>
-   <TextBlock x:Name="Status" Margin="3,6" TextWrapping="Wrap"/>
-  </StackPanel>
-  <DataGrid x:Name="Changes" AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False" SelectionMode="Single" IsReadOnly="False" HeadersVisibility="Column" MouseDoubleClick="GridDoubleClick">
-   <DataGrid.Columns>
-    <DataGridTemplateColumn Header="Apply" Width="55">
-     <DataGridTemplateColumn.CellTemplate><DataTemplate><CheckBox HorizontalAlignment="Center" IsChecked="{Binding IsSelected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding CanApply}"/></DataTemplate></DataGridTemplateColumn.CellTemplate>
-    </DataGridTemplateColumn>
-    <DataGridTextColumn Header="Status" Binding="{Binding Kind}" Width="90" IsReadOnly="True"/>
-    <DataGridTextColumn Header="Action" Binding="{Binding Action}" Width="90" IsReadOnly="True"/>
-    <DataGridTextColumn Header="Relative path (src)" Binding="{Binding RelativePath}" Width="*" IsReadOnly="True"/>
-    <DataGridTextColumn Header="Reason" Binding="{Binding Reason}" Width="2*" IsReadOnly="True"/>
-   </DataGrid.Columns>
-  </DataGrid>
- </DockPanel>
+<Window x:Class="BadWolfRepoSync.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:core="clr-namespace:BadWolfRepoSync.Core;assembly=BadWolfRepoSync.Core"
+        Style="{StaticResource AppWindowStyle}"
+        Title="BadWolfRepoSync" Height="820" Width="1280" MinWidth="980" MinHeight="690"
+        WindowStartupLocation="CenterScreen">
+    <Window.Resources>
+        <Style x:Key="StatusBadgeStyle" TargetType="Border">
+            <Setter Property="Background" Value="#EEF2F7"/>
+            <Setter Property="TextElement.Foreground" Value="{StaticResource MutedBrush}"/>
+            <Setter Property="CornerRadius" Value="4"/>
+            <Setter Property="HorizontalAlignment" Value="Left"/>
+            <Setter Property="Padding" Value="8,4"/>
+            <Setter Property="Margin" Value="9,0"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Kind}" Value="{x:Static core:ChangeKind.Added}">
+                    <Setter Property="Background" Value="#E1F5EC"/>
+                    <Setter Property="TextElement.Foreground" Value="{StaticResource SuccessBrush}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Kind}" Value="{x:Static core:ChangeKind.Modified}">
+                    <Setter Property="Background" Value="#E5EEFF"/>
+                    <Setter Property="TextElement.Foreground" Value="{StaticResource AccentPressedBrush}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Kind}" Value="{x:Static core:ChangeKind.Deleted}">
+                    <Setter Property="Background" Value="#FCE8EB"/>
+                    <Setter Property="TextElement.Foreground" Value="{StaticResource DangerBrush}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Kind}" Value="{x:Static core:ChangeKind.Conflict}">
+                    <Setter Property="Background" Value="#FCE8EB"/>
+                    <Setter Property="TextElement.Foreground" Value="{StaticResource DangerBrush}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Kind}" Value="{x:Static core:ChangeKind.Review}">
+                    <Setter Property="Background" Value="#FFF2D8"/>
+                    <Setter Property="TextElement.Foreground" Value="{StaticResource WarningBrush}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Kind}" Value="{x:Static core:ChangeKind.Blocked}">
+                    <Setter Property="Background" Value="#FCE8EB"/>
+                    <Setter Property="TextElement.Foreground" Value="{StaticResource DangerBrush}"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+    </Window.Resources>
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <Border Background="{StaticResource HeaderBrush}" Padding="22,16">
+            <DockPanel LastChildFill="True">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Style="{StaticResource HeaderButtonStyle}" Content="External tools" Click="ConfigureTools"/>
+                    <Button Style="{StaticResource HeaderButtonStyle}" Content="History" Click="ShowHistory"/>
+                    <Button Style="{StaticResource HeaderButtonStyle}" Content="Undo / recover last" Click="Undo" Margin="0"/>
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Border Background="{StaticResource AccentBrush}" CornerRadius="9" Width="44" Height="44" Margin="0,0,13,0">
+                        <Path Data="M 2 6 H 22 M 16 0 L 22 6 L 16 12 M 22 18 H 2 M 8 12 L 2 18 L 8 24"
+                              Stroke="White" StrokeThickness="2.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                              StrokeLineJoin="Round" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                    <StackPanel VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="BadWolfRepoSync" FontWeight="SemiBold" FontSize="23" Foreground="White"/>
+                            <Border Background="#30445F" CornerRadius="4" Padding="7,3" Margin="10,1,0,0" VerticalAlignment="Center">
+                                <TextBlock x:Name="VersionLabel" FontSize="11" Foreground="White" FontWeight="SemiBold"/>
+                            </Border>
+                        </StackPanel>
+                        <TextBlock Text="Local repository synchronization" Foreground="{StaticResource HeaderMutedBrush}" FontSize="12" Margin="0,2,0,0"/>
+                    </StackPanel>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <Grid Grid.Row="1" Margin="20,16,20,12">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+            <Border Style="{StaticResource CardStyle}">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="1.15*"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Margin="0,0,16,0">
+                            <TextBlock Text="Project profile" Style="{StaticResource FieldLabelStyle}"/>
+                            <ComboBox x:Name="Profiles" DisplayMemberPath="Name" SelectionChanged="ProfileChanged"
+                                      AutomationProperties.Name="Project profile"/>
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Margin="0,0,16,0">
+                            <TextBlock Text="Profile name" Style="{StaticResource FieldLabelStyle}"/>
+                            <TextBox x:Name="ProfileName" AutomationProperties.Name="Profile name"/>
+                        </StackPanel>
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Bottom">
+                            <Button Content="New" Click="NewProfile"/>
+                            <Button Content="Save profile" Click="SaveProfile" Style="{StaticResource PrimaryButtonStyle}"/>
+                            <Button Content="Delete" ToolTip="Delete profile" Click="DeleteProfile" Style="{StaticResource DangerButtonStyle}" Margin="0"/>
+                        </StackPanel>
+                    </Grid>
+
+                    <Grid Grid.Row="1" Margin="0,15,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="16"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Border Background="{StaticResource SubtleBrush}" CornerRadius="7" Padding="12">
+                            <StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                    <Ellipse Width="8" Height="8" Fill="#43546D" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                    <TextBlock Text="GitHub" FontWeight="SemiBold" FontSize="14"/>
+                                    <TextBlock Text="  ·  repository root" Style="{StaticResource HintStyle}" VerticalAlignment="Center"/>
+                                </StackPanel>
+                                <DockPanel>
+                                    <Button DockPanel.Dock="Right" Content="Open" Click="OpenGitHub" ToolTip="Open GitHub folder" Margin="6,0,0,0"/>
+                                    <Button DockPanel.Dock="Right" Content="Browse..." Click="BrowseGitHub" Margin="6,0,0,0"/>
+                                    <TextBox x:Name="GitHubPath" AutomationProperties.Name="GitHub repository root" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                                </DockPanel>
+                            </StackPanel>
+                        </Border>
+                        <Border Grid.Column="2" Background="{StaticResource SubtleBrush}" CornerRadius="7" Padding="12">
+                            <StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                    <Ellipse Width="8" Height="8" Fill="#0078D4" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                    <TextBlock Text="Azure DevOps" FontWeight="SemiBold" FontSize="14"/>
+                                    <TextBlock Text="  ·  repository root" Style="{StaticResource HintStyle}" VerticalAlignment="Center"/>
+                                </StackPanel>
+                                <DockPanel>
+                                    <Button DockPanel.Dock="Right" Content="Open" Click="OpenAzure" ToolTip="Open Azure folder" Margin="6,0,0,0"/>
+                                    <Button DockPanel.Dock="Right" Content="Browse..." Click="BrowseAzure" Margin="6,0,0,0"/>
+                                    <TextBox x:Name="AzurePath" AutomationProperties.Name="Azure repository root" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                                </DockPanel>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+
+                    <Grid Grid.Row="2" Margin="0,12,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
+                            <TextBlock Text="Ignore patterns" Style="{StaticResource FieldLabelStyle}" Margin="0"/>
+                            <TextBlock Text="Optional · semicolon-separated" Style="{StaticResource HintStyle}" Margin="0,2,0,0"/>
+                        </StackPanel>
+                        <TextBox x:Name="IgnoreRules" Grid.Column="1" AutomationProperties.Name="Ignore patterns"
+                                 ToolTip="Semicolon-separated wildcards relative to src, or individual file/directory names"/>
+                    </Grid>
+                </Grid>
+            </Border>
+
+            <Border Grid.Row="1" Style="{StaticResource CardStyle}" Margin="0,12,0,12" Padding="14,10">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button Content="Scan GitHub → Azure" Click="ScanToAzure" Style="{StaticResource PrimaryButtonStyle}" Padding="14,8"/>
+                        <Button Content="Scan Azure → GitHub" Click="ScanToGitHub" Padding="14,8" Margin="0"/>
+                    </StackPanel>
+                    <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                        <TextBlock Text="Synchronization direction" Style="{StaticResource SectionTitleStyle}" FontSize="14"/>
+                        <TextBlock Text="Only source files inside src are compared. Review changes before applying." Style="{StaticResource HintStyle}" Margin="0,3,0,0"/>
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+
+            <Border Grid.Row="2" Style="{StaticResource CardStyle}" Padding="0" ClipToBounds="True">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <Grid Margin="14,12,14,10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel>
+                            <TextBlock Text="Changes" Style="{StaticResource SectionTitleStyle}"/>
+                            <TextBlock x:Name="ScanSummary" Style="{StaticResource HintStyle}" Margin="0,4,0,0"
+                                       Text="Choose a project and scan its src directories."/>
+                        </StackPanel>
+                        <Border Grid.Column="1" Background="{StaticResource SubtleBrush}" CornerRadius="5" Padding="9,5" VerticalAlignment="Center" Margin="10,0,0,0">
+                            <TextBlock x:Name="SelectionSummary" Text="0 selected" Foreground="{StaticResource MutedBrush}" FontWeight="SemiBold" FontSize="12"/>
+                        </Border>
+                    </Grid>
+                    <Grid Grid.Row="1" Margin="14,0,14,10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="Filter" Style="{StaticResource FieldLabelStyle}" VerticalAlignment="Center" Margin="0,0,9,0"/>
+                        <TextBox x:Name="Filter" Grid.Column="1" TextChanged="FilterChanged" AutomationProperties.Name="Filter changes" Margin="0,0,12,0"/>
+                        <StackPanel Grid.Column="2" Orientation="Horizontal">
+                            <Button Content="Select safe" Click="SelectRecommended"/>
+                            <Button Content="Select all applicable" Click="SelectAll"/>
+                            <Button Content="Clear selection" Click="ClearSelection" Margin="0"/>
+                        </StackPanel>
+                    </Grid>
+                    <DataGrid x:Name="Changes" Grid.Row="2" AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False"
+                              SelectionMode="Single" SelectionUnit="FullRow" IsReadOnly="False" HeadersVisibility="Column" MouseDoubleClick="GridDoubleClick">
+                        <DataGrid.Columns>
+                            <DataGridTemplateColumn Header="Apply" Width="62" CanUserSort="False">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <CheckBox HorizontalAlignment="Center" IsChecked="{Binding IsSelected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                  IsEnabled="{Binding CanApply}" AutomationProperties.Name="Apply this file"/>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTemplateColumn Header="Status" Width="110" SortMemberPath="Kind">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <Border Style="{StaticResource StatusBadgeStyle}">
+                                            <TextBlock Text="{Binding Kind}" FontSize="12" FontWeight="SemiBold"/>
+                                        </Border>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTextColumn Header="Action" Binding="{Binding Action}" Width="105" IsReadOnly="True" ElementStyle="{StaticResource GridTextStyle}"/>
+                            <DataGridTextColumn Header="Relative path (src)" Binding="{Binding RelativePath}" Width="1.35*" MinWidth="160" IsReadOnly="True" ElementStyle="{StaticResource GridTextStyle}"/>
+                            <DataGridTextColumn Header="Reason" Binding="{Binding Reason}" Width="*" MinWidth="180" IsReadOnly="True" ElementStyle="{StaticResource GridTextStyle}"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                    <Border Grid.Row="3" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0" Padding="12,10,6,6">
+                        <WrapPanel>
+                            <Button Content="Diff" Click="Diff" ToolTip="Compare the selected file (or double-click its row)" Margin="0,0,6,4"/>
+                            <Button Content="Preview source" Click="PreviewSource" Margin="0,0,6,4"/>
+                            <Button Content="Preview destination" Click="PreviewDestination" Margin="0,0,6,4"/>
+                            <Button Content="Edit source" Click="EditSource" Margin="0,0,6,4"/>
+                            <Button Content="Edit destination" Click="EditDestination" Margin="0,0,6,4"/>
+                            <Button Content="Three-way merge..." Click="Merge" Margin="0,0,6,4"/>
+                            <Button Content="Clear merge result" Click="ClearMerge" Margin="0,0,6,4"/>
+                        </WrapPanel>
+                    </Border>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <Border Grid.Row="2" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0" Padding="20,12">
+            <DockPanel>
+                <Button x:Name="ApplyButton" DockPanel.Dock="Right" Content="Apply selected changes" Click="Apply"
+                        Style="{StaticResource PrimaryButtonStyle}" IsEnabled="False" MinWidth="180" Padding="16,9" Margin="16,0,0,0"/>
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="LOCAL WORKING TREES ONLY" Foreground="{StaticResource MutedBrush}" FontSize="10" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="Status" Margin="0,3,0,0" TextWrapping="Wrap" Text="Ready. Select a profile to begin."/>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+    </Grid>
 </Window>
