@@ -295,18 +295,19 @@ internal static class Program
                 // event from the focused control after the real Pull & Sync.
                 // Substitute only the process start; real path validation and
                 // argument construction still run.
-                void PressKey(Key key)
+                void PressKey(Key key, bool expectedHandled = true, UIElement? targetOverride = null)
                 {
                     var source = PresentationSource.FromVisual(window)
                         ?? throw new InvalidOperationException("Window has no presentation source");
-                    var target = window.IsKeyboardFocusWithin && Keyboard.FocusedElement is UIElement focused
-                        ? focused : filter;
+                    var target = targetOverride ?? (window.IsKeyboardFocusWithin && Keyboard.FocusedElement is UIElement focused
+                        ? focused : filter);
                     var args = new KeyEventArgs(Keyboard.PrimaryDevice, source, Environment.TickCount, key)
                     {
                         RoutedEvent = Keyboard.PreviewKeyDownEvent
                     };
                     target.RaiseEvent(args);
-                    Check(args.Handled, key + " routed to the window shortcut handler");
+                    Check(args.Handled == expectedHandled, key + (expectedHandled
+                        ? " routed to the window shortcut handler" : " left available for text input"));
                 }
 
                 Check(Find<Button>(window, "GitHubGitExtensions").Visibility == Visibility.Collapsed,
@@ -332,7 +333,47 @@ internal static class Program
                 PressKey(Key.F7);
                 Check(launches.Count == 3 && launches[2].WorkingDirectory == github,
                     "F7 works with project settings hidden");
-                window.HandleShortcut(Key.F1, ModifierKeys.Control);
+                PressKey(Key.F1);
+                var profiles = Find<ComboBox>(window, "Profiles");
+                Check(Find<Border>(window, "ProjectSettings").Visibility == Visibility.Visible,
+                    "F1 reveals hidden project settings");
+                if (active && window.IsActive)
+                    Check(profiles.IsKeyboardFocusWithin, "F1 focuses the profile combo box");
+
+                var rows = Find<DataGrid>(window, "Changes").Items.OfType<ChangeRow>().ToArray();
+                Check(rows.Length == 2 && rows.Count(row => row.IsSelected) == 1,
+                    "Asterisk test starts with one selected and one unselected change");
+                foreach (string fieldName in new[] { "ProfileName", "GitHubPath", "AzurePath", "IgnoreRules", "Filter" })
+                {
+                    var field = Find<TextBox>(window, fieldName);
+                    if (active && window.IsActive)
+                        Check(field.Focus() && field.IsKeyboardFocused, fieldName + " can receive keyboard input");
+
+                    PressKey(Key.Multiply, expectedHandled: false, targetOverride: field);
+                    Check(!window.TryResolveInputShortcut(Key.Z, ModifierKeys.Control, field, out _),
+                        fieldName + " keeps Ctrl+Z for native text undo");
+                    Check(rows.Count(row => row.IsSelected) == 1,
+                        fieldName + " preserves file selection while typing an asterisk");
+                }
+
+                PressKey(Key.F3);
+                if (active && window.IsActive)
+                    Check(filter.IsKeyboardFocused, "F3 returns keyboard focus to Filter");
+                Check(window.TryResolveInputShortcut(Key.Enter, ModifierKeys.Control, filter, out var applyGesture) &&
+                    applyGesture == (Key.Enter, ModifierKeys.Control),
+                    "Ctrl+Enter remains an application shortcut while editing Filter");
+
+                var table = Find<DataGrid>(window, "Changes");
+                if (active && window.IsActive)
+                    Check(table.Focus() && table.IsKeyboardFocusWithin, "Changes table can receive keyboard input");
+                Check(window.TryResolveInputShortcut(Key.Z, ModifierKeys.Control, table, out var undoGesture) &&
+                    undoGesture == (Key.Z, ModifierKeys.Control),
+                    "Ctrl+Z outside a text editor retains synchronization undo");
+                PressKey(Key.Multiply, targetOverride: table);
+                Check(rows.All(row => row.IsSelected), "Numeric keypad asterisk selects all applicable changes outside text fields");
+                PressKey(Key.Multiply, targetOverride: table);
+                Check(rows.All(row => !row.IsSelected), "Second numeric keypad asterisk deselects every change");
+                Find<Button>(window, "SelectSafeButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 
                 // Cover the shared lock for scans, Apply, Undo and other
                 // asynchronous commands. A focused control can become invalid.
@@ -345,6 +386,8 @@ internal static class Program
                     sharedLock = window.IsEnabled && !content.IsEnabled && !filter.IsEnabled;
                     shortcutSuppressed = window.HandleShortcut(Key.N, ModifierKeys.Control) &&
                         window.HandleShortcut(Key.F7, ModifierKeys.None) &&
+                        window.HandleShortcut(Key.Multiply, ModifierKeys.None) &&
+                        rows.Count(row => row.IsSelected) == 1 &&
                         launches.Count == 3 && profileName.Text == "Pull & Sync fixture";
                     profileName.IsEnabled = false;
                 });
@@ -449,11 +492,13 @@ internal static class Program
             Click("SelectSafeButton");
             Check(AllRows().Where(r => r.IsSelected).Select(r => r.RelativePath).SequenceEqual(new[] { "visible-modified.cs" }),
                 "Select safe only affects visible recommended files");
-            Click("SelectAllButton");
+            Check(window.HandleShortcut(Key.Multiply, ModifierKeys.None), "Asterisk invokes the selection toggle");
             Check(AllRows().Count(r => r.IsSelected) == 2 &&
                 !AllRows().Single(r => r.RelativePath == "hidden-modified.cs").IsSelected &&
                 !AllRows().Single(r => r.RelativePath == "visible-preserved.cs").IsSelected,
-                "Select all applicable excludes hidden and non-applicable rows");
+                "Asterisk selects all applicable visible rows and excludes hidden and non-applicable rows");
+            Check(window.HandleShortcut(Key.Multiply, ModifierKeys.None, isRepeat: true) &&
+                AllRows().Count(r => r.IsSelected) == 2, "Holding asterisk does not toggle twice");
             filter.Text = "";
             Click("SelectAllButton");
             filter.Text = "visible";
@@ -461,12 +506,15 @@ internal static class Program
                 "Selection summary counts only visible applicable selections and reports hidden selections");
             filter.Text = "no matching file";
             Check(VisibleRows().Length == 0 && !apply.IsEnabled, "Apply is disabled when all selected files are hidden");
+            Check(window.HandleShortcut(Key.Multiply, ModifierKeys.None) && AllRows().Count(r => r.IsSelected) == 3,
+                "Asterisk with no visible applicable changes preserves hidden selections");
             Check(apply.ToolTip.ToString()!.Contains("(Ctrl+Enter)") && window.HandleShortcut(Key.Enter, ModifierKeys.Control),
                 "Ctrl+Enter remains documented and does not invoke a disabled filtered Apply");
             ExpectFailure(() => Complete(() => window.ApplySelectedAsync(_ => throw new Exception("Unexpected confirmation"))));
             filter.Text = "visible";
-            Click("DeselectAllButton");
-            Check(AllRows().All(r => !r.IsSelected) && !apply.IsEnabled, "Deselect all clears hidden as well as visible files");
+            Check(window.HandleShortcut(Key.Multiply, ModifierKeys.None) &&
+                AllRows().All(r => !r.IsSelected) && !apply.IsEnabled,
+                "Asterisk when all visible applicable rows are selected deselects hidden as well as visible files");
 
             filter.Text = "";
             Click("SelectAllButton");
@@ -518,6 +566,8 @@ internal static class Program
         {
             var expected = new (Key Key, ModifierKeys Mods, string Target, string Label)[]
             {
+                (Key.F1, none, "Profiles", "F1"),
+                (Key.Multiply, none, "SelectAllButton", "*"),
                 (Key.F3, none, "Filter", "F3"),
                 (Key.F5, none, "GitHubPullButton", "F5"),
                 (Key.F6, none, "GitHubPullAndSyncButton", "F6"),
@@ -551,6 +601,25 @@ internal static class Program
                     System.Windows.Automation.AutomationProperties.GetAcceleratorKey(target) == binding.Label &&
                     ToolTipService.GetShowOnDisabled(target), binding.Label + " maps to " + binding.Target + " and is documented");
             }
+            Check(Find<Button>(window, "DeselectAllButton").ToolTip is string deselectTip &&
+                deselectTip.EndsWith("(*)", StringComparison.Ordinal), "Deselect all tooltip includes asterisk");
+            Check(MainWindow.IsAsteriskGesture(Key.Multiply, none, -1) &&
+                MainWindow.IsAsteriskGesture(Key.D8, shift, 0x0138) &&
+                MainWindow.IsAsteriskGesture(Key.OemPlus, shift, 0x01bb) &&
+                !MainWindow.IsAsteriskGesture(Key.D8, none, 0x0138) &&
+                !MainWindow.IsAsteriskGesture(Key.D8, shift, 0x01bb) &&
+                !MainWindow.IsAsteriskGesture(Key.Multiply, ctrl, -1) &&
+                !MainWindow.IsAsteriskGesture(Key.D8, shift, -1),
+                "Asterisk recognizes numeric keypad and layout-specific main-keyboard gestures with exact modifiers");
+            // Test the same resolver for dynamically created text editors;
+            // it must not depend on a hardcoded list of TextBox names.
+            var arbitraryText = new TextBox();
+            Check(!window.TryResolveInputShortcut(Key.Z, ctrl, arbitraryText, out _) &&
+                !window.TryResolveInputShortcut(Key.Multiply, none, arbitraryText, out _) &&
+                !window.TryResolveInputShortcut(Key.Z, ctrl, new RichTextBox(), out _) &&
+                window.TryResolveInputShortcut(Key.Z, ctrl, new Button(), out _) &&
+                window.TryResolveInputShortcut(Key.Multiply, none, new Button(), out _),
+                "Text-editing exceptions work for any text editor, even with no undo history");
             Check(ReferenceEquals(window.ShortcutTarget(MainWindow.ShortcutKey(Key.System, Key.F10), none),
                 Find<Button>(window, "HistoryButton")) &&
                 window.ShortcutTarget(MainWindow.ShortcutKey(Key.System, Key.F10), ModifierKeys.Alt) == null &&
@@ -566,6 +635,9 @@ internal static class Program
                 "Ctrl+F1 invokes the project-settings toggle");
             Check(window.HandleShortcut(Key.F1, ctrl, isRepeat: true) && projectSettings.Visibility == Visibility.Collapsed,
                 "Held shortcut does not toggle the panel twice");
+            Check(window.HandleShortcut(Key.F1, none) && projectSettings.Visibility == Visibility.Visible,
+                "F1 reveals hidden profile combo box");
+            window.HandleShortcut(Key.F1, ctrl);
             Check(window.HandleShortcut(Key.F2, none) && projectSettings.Visibility == Visibility.Visible,
                 "F2 reveals hidden Ignore patterns field");
             Check(window.HandleShortcut(Key.F3, none), "F3 invokes the Filter focus command");
