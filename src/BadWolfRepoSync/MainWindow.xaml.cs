@@ -441,6 +441,17 @@ public partial class MainWindow : Window
     private void SelectAll(object sender, RoutedEventArgs e) => SetSelection(r => r.CanApply);
     private void ClearSelection(object sender, RoutedEventArgs e) => SetSelection(_ => false, includeHidden: true);
 
+    private void ToggleApplicableSelection()
+    {
+        var applicable = VisibleRows().Where(row => row.CanApply).ToArray();
+        if (applicable.Length == 0) return;
+
+        if (applicable.Any(row => !row.IsSelected))
+            SelectAll(SelectAllButton, new RoutedEventArgs());
+        else
+            ClearSelection(DeselectAllButton, new RoutedEventArgs());
+    }
+
     private async void Apply(object sender, RoutedEventArgs e) =>
         await RunAsync(() => ApplySelectedAsync(message =>
             MessageBox.Show(this, message, Title, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes));

@@ -40,6 +40,7 @@ These shortcuts work throughout the main window, including when a text field or 
 
 | Shortcut | Action |
 | --- | --- |
+| F1 | Focus the profile combo box (show project settings if hidden) |
 | F3 | Focus Filter |
 | F5 | Pull the active GitHub branch from its upstream |
 | F6 | Pull & Sync |
@@ -64,8 +65,11 @@ These shortcuts work throughout the main window, including when a text field or 
 | Ctrl+S | Save profile |
 | Ctrl+N | New profile |
 | Ctrl+Shift+Del | Delete profile |
+| `*` (main keyboard or numeric keypad) | Select all visible applicable files, or deselect all if already selected |
 | Space (change row) | Toggle file selection |
 | Enter (change row) | Open diff |
+
+The asterisk shortcut respects the current filter when selecting. If every visible applicable file is already selected, it clears all selections, including hidden files, just like Deselect all. If there are no visible applicable files, it does nothing. Literal asterisks remain available in the editable project settings, including Ignore patterns; the shortcut works from the Filter and the changes table.
 
 Ctrl+Z is reserved for synchronization undo in the main window, not text editing undo. Ctrl+Del clears the selected file's merge result. File-specific commands require a suitable selected row. Ctrl+Enter respects the filter and the full-refresh safety rules; it does not bypass confirmation.
 
