@@ -295,12 +295,12 @@ internal static class Program
                 // event from the focused control after the real Pull & Sync.
                 // Substitute only the process start; real path validation and
                 // argument construction still run.
-                void PressKey(Key key, bool expectedHandled = true)
+                void PressKey(Key key, bool expectedHandled = true, UIElement? targetOverride = null)
                 {
                     var source = PresentationSource.FromVisual(window)
                         ?? throw new InvalidOperationException("Window has no presentation source");
-                    var target = window.IsKeyboardFocusWithin && Keyboard.FocusedElement is UIElement focused
-                        ? focused : filter;
+                    var target = targetOverride ?? (window.IsKeyboardFocusWithin && Keyboard.FocusedElement is UIElement focused
+                        ? focused : filter);
                     var args = new KeyEventArgs(Keyboard.PrimaryDevice, source, Environment.TickCount, key)
                     {
                         RoutedEvent = Keyboard.PreviewKeyDownEvent
@@ -343,21 +343,35 @@ internal static class Program
                 var rows = Find<DataGrid>(window, "Changes").Items.OfType<ChangeRow>().ToArray();
                 Check(rows.Length == 2 && rows.Count(row => row.IsSelected) == 1,
                     "Asterisk test starts with one selected and one unselected change");
-                if (active && window.IsActive)
+                foreach (string fieldName in new[] { "ProfileName", "GitHubPath", "AzurePath", "IgnoreRules", "Filter" })
                 {
-                    var ignoreRules = Find<TextBox>(window, "IgnoreRules");
-                    Check(ignoreRules.Focus(), "Ignore patterns can receive text input");
-                    PressKey(Key.Multiply, expectedHandled: false);
+                    var field = Find<TextBox>(window, fieldName);
+                    if (active && window.IsActive)
+                        Check(field.Focus() && field.IsKeyboardFocused, fieldName + " can receive keyboard input");
+
+                    PressKey(Key.Multiply, expectedHandled: false, targetOverride: field);
+                    Check(!window.TryResolveInputShortcut(Key.Z, ModifierKeys.Control, field, out _),
+                        fieldName + " keeps Ctrl+Z for native text undo");
                     Check(rows.Count(row => row.IsSelected) == 1,
-                        "Asterisk in Ignore patterns does not toggle file selection");
+                        fieldName + " preserves file selection while typing an asterisk");
                 }
 
                 PressKey(Key.F3);
                 if (active && window.IsActive)
                     Check(filter.IsKeyboardFocused, "F3 returns keyboard focus to Filter");
-                PressKey(Key.Multiply);
-                Check(rows.All(row => row.IsSelected), "Numeric keypad asterisk selects all applicable changes from Filter");
-                PressKey(Key.Multiply);
+                Check(window.TryResolveInputShortcut(Key.Enter, ModifierKeys.Control, filter, out var applyGesture) &&
+                    applyGesture == (Key.Enter, ModifierKeys.Control),
+                    "Ctrl+Enter remains an application shortcut while editing Filter");
+
+                var table = Find<DataGrid>(window, "Changes");
+                if (active && window.IsActive)
+                    Check(table.Focus() && table.IsKeyboardFocusWithin, "Changes table can receive keyboard input");
+                Check(window.TryResolveInputShortcut(Key.Z, ModifierKeys.Control, table, out var undoGesture) &&
+                    undoGesture == (Key.Z, ModifierKeys.Control),
+                    "Ctrl+Z outside a text editor retains synchronization undo");
+                PressKey(Key.Multiply, targetOverride: table);
+                Check(rows.All(row => row.IsSelected), "Numeric keypad asterisk selects all applicable changes outside text fields");
+                PressKey(Key.Multiply, targetOverride: table);
                 Check(rows.All(row => !row.IsSelected), "Second numeric keypad asterisk deselects every change");
                 Find<Button>(window, "SelectSafeButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 
@@ -597,6 +611,15 @@ internal static class Program
                 !MainWindow.IsAsteriskGesture(Key.Multiply, ctrl, -1) &&
                 !MainWindow.IsAsteriskGesture(Key.D8, shift, -1),
                 "Asterisk recognizes numeric keypad and layout-specific main-keyboard gestures with exact modifiers");
+            // Test the same resolver for dynamically created text editors;
+            // it must not depend on a hardcoded list of TextBox names.
+            var arbitraryText = new TextBox();
+            Check(!window.TryResolveInputShortcut(Key.Z, ctrl, arbitraryText, out _) &&
+                !window.TryResolveInputShortcut(Key.Multiply, none, arbitraryText, out _) &&
+                !window.TryResolveInputShortcut(Key.Z, ctrl, new RichTextBox(), out _) &&
+                window.TryResolveInputShortcut(Key.Z, ctrl, new Button(), out _) &&
+                window.TryResolveInputShortcut(Key.Multiply, none, new Button(), out _),
+                "Text-editing exceptions work for any text editor, even with no undo history");
             Check(ReferenceEquals(window.ShortcutTarget(MainWindow.ShortcutKey(Key.System, Key.F10), none),
                 Find<Button>(window, "HistoryButton")) &&
                 window.ShortcutTarget(MainWindow.ShortcutKey(Key.System, Key.F10), ModifierKeys.Alt) == null &&

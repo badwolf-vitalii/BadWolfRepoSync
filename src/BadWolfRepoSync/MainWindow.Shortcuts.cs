@@ -2,7 +2,10 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Media3D;
 
 namespace BadWolfRepoSync;
 
@@ -22,8 +25,8 @@ public partial class MainWindow
         Register(Key.Multiply, none, SelectAllButton, ToggleApplicableSelection);
         AutomationProperties.SetAcceleratorKey(DeselectAllButton, "*");
         ToolTipService.SetShowOnDisabled(DeselectAllButton, true);
-        SetShortcutToolTip(DeselectAllButton, "Deselect every file, including those hidden by the filter. The asterisk toggles selection.");
-        SetShortcutToolTip(SelectAllButton, "Select visible applicable files. The asterisk deselects all if all visible applicable files are selected.");
+        SetShortcutToolTip(DeselectAllButton, "Deselect every file, including those hidden by the filter. The asterisk toggles selection outside text fields.");
+        SetShortcutToolTip(SelectAllButton, "Select visible applicable files. Outside text fields, the asterisk deselects all if all visible applicable files are selected.");
         Register(Key.F3, none, Filter, () => Filter.Focus());
         Register(Key.F5, none, GitHubPullButton);
         Register(Key.F6, none, GitHubPullAndSyncButton);
@@ -37,6 +40,7 @@ public partial class MainWindow
         Register(Key.F9, none, ScanToAzureButton);
         Register(Key.F9, ctrl, ScanToGitHubButton);
         Register(Key.Z, ctrl, UndoButton);
+        SetShortcutToolTip(UndoButton, "Undo / recover last synchronization. In text fields, Ctrl+Z undoes text editing instead.");
         Register(Key.Escape, none, ExternalToolsButton);
         Register(Key.F1, ctrl, ProjectSettingsToggle);
         Register(Key.F10, none, HistoryButton);
@@ -110,12 +114,35 @@ public partial class MainWindow
         return modifiers == expected && KeyInterop.VirtualKeyFromKey(key) == (mapping & 0xff);
     }
 
-    // Keep literal asterisks available while editing profile settings,
-    // particularly wildcard ignore patterns. The Filter can still use the
-    // selection shortcut immediately after a scan.
-    private bool IsEditingProjectText() =>
-        ProfileName.IsKeyboardFocusWithin || GitHubPath.IsKeyboardFocusWithin ||
-        AzurePath.IsKeyboardFocusWithin || IgnoreRules.IsKeyboardFocusWithin;
+    // Respect native WPF text input and undo for every text editor, including
+    // Filter and any future text boxes or editable combo box text parts.
+    private static bool IsTextEditor(object? source)
+    {
+        for (var element = source as DependencyObject; element != null;)
+        {
+            if (element is TextBoxBase or PasswordBox) return true;
+            element = element is Visual or Visual3D
+                ? VisualTreeHelper.GetParent(element)
+                : LogicalTreeHelper.GetParent(element);
+        }
+
+        return false;
+    }
+
+    internal bool TryResolveInputShortcut(Key key, ModifierKeys modifiers, object? source,
+        out (Key Key, ModifierKeys Modifiers) gesture)
+    {
+        bool asterisk = IsAsteriskGesture(key, modifiers, VkKeyScanW('*'));
+        gesture = asterisk ? (Key.Multiply, ModifierKeys.None) : (key, modifiers);
+
+        // Do not handle the key event in a text editor, even when its native
+        // undo stack is empty. Never fall through to synchronization undo.
+        if ((asterisk || (key == Key.Z && modifiers == ModifierKeys.Control)) &&
+            IsTextEditor(source))
+            return false;
+
+        return shortcuts.ContainsKey(gesture);
+    }
 
     internal FrameworkElement? ShortcutTarget(Key key, ModifierKeys modifiers) =>
         shortcuts.TryGetValue((key, modifiers), out var shortcut) ? shortcut.Target : null;
@@ -130,15 +157,10 @@ public partial class MainWindow
         // Windows delivers F10 as a system key even without Alt.
         Key key = ShortcutKey(e.Key, e.SystemKey);
         ModifierKeys modifiers = e.KeyboardDevice.Modifiers;
-        if (IsAsteriskGesture(key, modifiers, VkKeyScanW('*')))
-        {
-            if (IsEditingProjectText()) return;
-            key = Key.Multiply;
-            modifiers = ModifierKeys.None;
-        }
-        if (ShortcutTarget(key, modifiers) == null) return;
+        if (!TryResolveInputShortcut(key, modifiers, e.OriginalSource ?? Keyboard.FocusedElement,
+            out var gesture)) return;
         e.Handled = true;
-        HandleShortcut(key, modifiers, e.IsRepeat);
+        HandleShortcut(gesture.Key, gesture.Modifiers, e.IsRepeat);
     }
 
     internal bool HandleShortcut(Key key, ModifierKeys modifiers, bool isRepeat = false)

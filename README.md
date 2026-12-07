@@ -36,7 +36,7 @@ Only transfer company code to repositories authorized by your organization; revi
 
 ## Keyboard shortcuts
 
-These shortcuts work throughout the main window, including when a text field or the changes table has focus. They are also shown in the corresponding tooltips. Commands use the same validation, availability rules and confirmations as their buttons. Holding a shortcut does not repeat the operation. Shortcuts are inactive in modal dialogs and while a background operation is running.
+These shortcuts work throughout the main window, except that Ctrl+Z and the asterisk retain their normal text editing behavior when a text field has focus. They are also shown in the corresponding tooltips. Commands use the same validation, availability rules and confirmations as their buttons. Holding a shortcut does not repeat the operation. Shortcuts are inactive in modal dialogs and while a background operation is running.
 
 | Shortcut | Action |
 | --- | --- |
@@ -51,7 +51,7 @@ These shortcuts work throughout the main window, including when a text field or 
 | Ctrl+F8 | Open Azure folder |
 | F9 | Scan GitHub → Azure |
 | Ctrl+F9 | Scan Azure → GitHub |
-| Ctrl+Z | Undo / recover last synchronization |
+| Ctrl+Z (outside text fields) | Undo / recover last synchronization |
 | Esc | External tools |
 | Ctrl+F1 | Hide/show project settings |
 | F10 | History |
@@ -65,13 +65,13 @@ These shortcuts work throughout the main window, including when a text field or 
 | Ctrl+S | Save profile |
 | Ctrl+N | New profile |
 | Ctrl+Shift+Del | Delete profile |
-| `*` (main keyboard or numeric keypad) | Select all visible applicable files, or deselect all if already selected |
+| `*` (main keyboard or numeric keypad, outside text fields) | Select all visible applicable files, or deselect all if already selected |
 | Space (change row) | Toggle file selection |
 | Enter (change row) | Open diff |
 
-The asterisk shortcut respects the current filter when selecting. If every visible applicable file is already selected, it clears all selections, including hidden files, just like Deselect all. If there are no visible applicable files, it does nothing. Literal asterisks remain available in the editable project settings, including Ignore patterns; the shortcut works from the Filter and the changes table.
+The asterisk shortcut respects the current filter when selecting. If every visible applicable file is already selected, it clears all selections, including hidden files, just like Deselect all. If there are no visible applicable files, it does nothing. When any text box has focus, including Filter and Ignore patterns, typing an asterisk inserts the literal character instead of changing file selection. Move focus outside the text box to use the selection shortcut.
 
-Ctrl+Z is reserved for synchronization undo in the main window, not text editing undo. Ctrl+Del clears the selected file's merge result. File-specific commands require a suitable selected row. Ctrl+Enter respects the filter and the full-refresh safety rules; it does not bypass confirmation.
+Ctrl+Z performs normal text undo in text fields, even if there is nothing to undo. Outside text fields it invokes synchronization undo. Ctrl+Del clears the selected file's merge result. File-specific commands require a suitable selected row. Ctrl+Enter respects the filter and the full-refresh safety rules; it does not bypass confirmation.
 
 ## Verification
 
