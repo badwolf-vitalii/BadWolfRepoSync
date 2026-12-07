@@ -143,6 +143,7 @@ internal static class Program
             TestPullAndSync(root);
             TestLastActiveProfile(root);
             TestFilteredSelection(root);
+            TestKeyboardShortcuts(root);
             Console.WriteLine("All WPF smoke checks passed.");
         }
         finally
@@ -301,6 +302,17 @@ internal static class Program
             File.WriteAllText(Path.Combine(azure, "src", "visible-preserved.cs"), "preserve");
             Scan(SyncDirection.GitHubToAzure);
             Check(AllRows().Length == 4, "Filtered fixture includes applicable and preserved files");
+            var mergeRow = AllRows().Single(r => r.RelativePath == "visible-modified.cs");
+            table.SelectedItem = mergeRow;
+            Check(Find<Button>(window, "MergeButton").IsEnabled && Find<Button>(window, "EditSourceButton").IsEnabled &&
+                Find<Button>(window, "EditDestinationButton").IsEnabled, "File shortcuts available for an appropriate selected row");
+            mergeRow.SetMergeResult(Path.Combine(root, "fixture-merge.cs"), mergeRow.SourceHash!);
+            Check(Find<Button>(window, "ClearMergeButton").IsEnabled, "Clear merge action enabled for a merge result");
+            Check(window.HandleShortcut(Key.Delete, ModifierKeys.Control) && mergeRow.MergedFile == null &&
+                !Find<Button>(window, "ClearMergeButton").IsEnabled, "Ctrl+Del clears the actual selected merge result");
+            table.SelectedItem = null;
+            Check(!Find<Button>(window, "EditSourceButton").IsEnabled && !Find<Button>(window, "MergeButton").IsEnabled,
+                "Row actions disabled when no file is selected");
             Click("DeselectAllButton");
             filter.Text = "visible";
             Check(VisibleRows().Length == 3, "Filter changes the actual DataGrid view");
@@ -319,6 +331,8 @@ internal static class Program
                 "Selection summary counts only visible applicable selections and reports hidden selections");
             filter.Text = "no matching file";
             Check(VisibleRows().Length == 0 && !apply.IsEnabled, "Apply is disabled when all selected files are hidden");
+            Check(apply.ToolTip.ToString()!.Contains("(Ctrl+Enter)") && window.HandleShortcut(Key.Enter, ModifierKeys.Control),
+                "Ctrl+Enter remains documented and does not invoke a disabled filtered Apply");
             ExpectFailure(() => Complete(() => window.ApplySelectedAsync(_ => throw new Exception("Unexpected confirmation"))));
             filter.Text = "visible";
             Click("DeselectAllButton");
@@ -352,6 +366,103 @@ internal static class Program
                 !File.Exists(Path.Combine(github, "src", "visible-preserved.cs")), "Filtered mirror rejection makes no changes");
             filter.Text = "";
             Check(apply.IsEnabled, "Clearing the filter restores full refresh availability");
+        }
+        finally { window.Close(); }
+    }
+
+    private static void TestKeyboardShortcuts(string root)
+    {
+        const ModifierKeys none = ModifierKeys.None;
+        const ModifierKeys ctrl = ModifierKeys.Control;
+        const ModifierKeys shift = ModifierKeys.Shift;
+        var store = new LocalStore(Path.Combine(root, "shortcuts-store"));
+        var profile = new ProjectProfile
+        {
+            Name = "Shortcut profile",
+            GitHubPath = Path.Combine(root, "missing-github"),
+            AzurePath = Path.Combine(root, "missing-azure")
+        };
+        store.SaveSettings(new AppSettings { Profiles = new() { profile }, LastProfileId = profile.Id });
+        var window = new MainWindow(store);
+        try
+        {
+            var expected = new (Key Key, ModifierKeys Mods, string Target, string Label)[]
+            {
+                (Key.F3, none, "Filter", "F3"),
+                (Key.F5, none, "GitHubPullButton", "F5"),
+                (Key.F6, none, "GitHubPullAndSyncButton", "F6"),
+                (Key.Enter, ctrl, "ApplyButton", "Ctrl+Enter"),
+                (Key.F7, none, "GitHubGitExtensions", "F7"),
+                (Key.F8, none, "AzureGitExtensions", "F8"),
+                (Key.F7, ctrl, "GitHubOpenButton", "Ctrl+F7"),
+                (Key.F8, ctrl, "AzureOpenButton", "Ctrl+F8"),
+                (Key.F9, none, "ScanToAzureButton", "F9"),
+                (Key.F9, ctrl, "ScanToGitHubButton", "Ctrl+F9"),
+                (Key.Z, ctrl, "UndoButton", "Ctrl+Z"),
+                (Key.Escape, none, "ExternalToolsButton", "Esc"),
+                (Key.F1, ctrl, "ProjectSettingsToggle", "Ctrl+F1"),
+                (Key.F10, none, "HistoryButton", "F10"),
+                (Key.F2, none, "IgnoreRules", "F2"),
+                (Key.F5, shift, "EditSourceButton", "Shift+F5"),
+                (Key.F6, shift, "EditDestinationButton", "Shift+F6"),
+                (Key.F3, ctrl, "MergeButton", "Ctrl+F3"),
+                (Key.Delete, ctrl, "ClearMergeButton", "Ctrl+Del"),
+                (Key.S, ctrl | shift, "PreviewSourceButton", "Ctrl+Shift+S"),
+                (Key.D, ctrl | shift, "PreviewDestinationButton", "Ctrl+Shift+D"),
+                (Key.S, ctrl, "SaveProfileButton", "Ctrl+S"),
+                (Key.N, ctrl, "NewProfileButton", "Ctrl+N"),
+                (Key.Delete, ctrl | shift, "DeleteProfileButton", "Ctrl+Shift+Del")
+            };
+            foreach (var binding in expected)
+            {
+                var target = Find<FrameworkElement>(window, binding.Target);
+                Check(ReferenceEquals(window.ShortcutTarget(binding.Key, binding.Mods), target) &&
+                    target.ToolTip is string tip && tip.EndsWith("(" + binding.Label + ")", StringComparison.Ordinal) &&
+                    System.Windows.Automation.AutomationProperties.GetAcceleratorKey(target) == binding.Label &&
+                    ToolTipService.GetShowOnDisabled(target), binding.Label + " maps to " + binding.Target + " and is documented");
+            }
+            Check(ReferenceEquals(window.ShortcutTarget(MainWindow.ShortcutKey(Key.System, Key.F10), none),
+                Find<Button>(window, "HistoryButton")) &&
+                window.ShortcutTarget(MainWindow.ShortcutKey(Key.System, Key.F10), ModifierKeys.Alt) == null &&
+                MainWindow.ShortcutKey(Key.F5, Key.None) == Key.F5,
+                "F10 system-key input resolves to History without accepting Alt+F10");
+            Check(!window.HandleShortcut(Key.Enter, none) && !window.HandleShortcut(Key.Space, none) &&
+                !window.HandleShortcut(Key.F5, ctrl | shift) && !window.HandleShortcut(Key.F3, shift) &&
+                !window.HandleShortcut(Key.F5, ModifierKeys.Alt),
+                "Exact modifier matching preserves ordinary DataGrid and text input keys");
+
+            var projectSettings = Find<Border>(window, "ProjectSettings");
+            Check(window.HandleShortcut(Key.F1, ctrl) && projectSettings.Visibility == Visibility.Collapsed,
+                "Ctrl+F1 invokes the project-settings toggle");
+            Check(window.HandleShortcut(Key.F1, ctrl, isRepeat: true) && projectSettings.Visibility == Visibility.Collapsed,
+                "Held shortcut does not toggle the panel twice");
+            Check(window.HandleShortcut(Key.F2, none) && projectSettings.Visibility == Visibility.Visible,
+                "F2 reveals hidden Ignore patterns field");
+            Check(window.HandleShortcut(Key.F3, none), "F3 invokes the Filter focus command");
+
+            var profiles = Find<ComboBox>(window, "Profiles");
+            var name = Find<TextBox>(window, "ProfileName");
+            window.IsEnabled = false;
+            Check(window.HandleShortcut(Key.N, ctrl) && (profiles.SelectedItem as ProjectProfile)?.Id == profile.Id,
+                "Disabled window suppresses shortcut commands");
+            window.IsEnabled = true;
+            Check(window.HandleShortcut(Key.F5, none) && window.HandleShortcut(Key.F6, none) &&
+                window.HandleShortcut(Key.Enter, ctrl) && window.HandleShortcut(Key.F7, none) &&
+                window.HandleShortcut(Key.F8, none) && window.HandleShortcut(Key.F7, ctrl) &&
+                window.HandleShortcut(Key.F8, ctrl) && window.HandleShortcut(Key.F5, shift) &&
+                window.HandleShortcut(Key.F6, shift) && window.HandleShortcut(Key.F3, ctrl) &&
+                window.HandleShortcut(Key.Delete, ctrl) && window.HandleShortcut(Key.S, ctrl | shift) &&
+                window.HandleShortcut(Key.D, ctrl | shift),
+                "Unavailable repository, Apply and file commands are consumed without invoking their actions");
+
+            Check(window.HandleShortcut(Key.N, ctrl) && profiles.SelectedItem == null && name.Text == "",
+                "Ctrl+N invokes the actual New profile action");
+            name.Text = "New shortcut profile";
+            Check(window.HandleShortcut(Key.S, ctrl) &&
+                store.LoadSettings().Profiles.Any(p => p.Name == "New shortcut profile"),
+                "Ctrl+S invokes the actual Save profile action");
+            Check(window.HandleShortcut(Key.N, ctrl, isRepeat: true) && name.Text == "New shortcut profile",
+                "Held Ctrl+N does not discard the active profile");
         }
         finally { window.Close(); }
     }

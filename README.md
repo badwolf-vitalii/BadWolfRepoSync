@@ -34,6 +34,41 @@ Ignore patterns are separated by semicolons or newlines. A pattern without a sla
 
 Only transfer company code to repositories authorized by your organization; review credentials and other sensitive files before committing externally.
 
+## Keyboard shortcuts
+
+These shortcuts work throughout the main window, including when a text field or the changes table has focus. They are also shown in the corresponding tooltips. Commands use the same validation, availability rules and confirmations as their buttons. Holding a shortcut does not repeat the operation. Shortcuts are inactive in modal dialogs and while a background operation is running.
+
+| Shortcut | Action |
+| --- | --- |
+| F3 | Focus Filter |
+| F5 | Pull the active GitHub branch from its upstream |
+| F6 | Pull & Sync |
+| Ctrl+Enter | Apply selected changes / refresh GitHub src |
+| F7 | Open GitHub repo in Git Extensions |
+| F8 | Open Azure repo in Git Extensions |
+| Ctrl+F7 | Open GitHub folder |
+| Ctrl+F8 | Open Azure folder |
+| F9 | Scan GitHub → Azure |
+| Ctrl+F9 | Scan Azure → GitHub |
+| Ctrl+Z | Undo / recover last synchronization |
+| Esc | External tools |
+| Ctrl+F1 | Hide/show project settings |
+| F10 | History |
+| F2 | Focus Ignore patterns (show project settings if hidden) |
+| Shift+F5 | Edit source |
+| Shift+F6 | Edit destination |
+| Ctrl+F3 | Three-way merge... |
+| Ctrl+Del | Clear merge result |
+| Ctrl+Shift+S | Preview source |
+| Ctrl+Shift+D | Preview destination |
+| Ctrl+S | Save profile |
+| Ctrl+N | New profile |
+| Ctrl+Shift+Del | Delete profile |
+| Space (change row) | Toggle file selection |
+| Enter (change row) | Open diff |
+
+Ctrl+Z is reserved for synchronization undo in the main window, not text editing undo. Ctrl+Del clears the selected file's merge result. File-specific commands require a suitable selected row. Ctrl+Enter respects the filter and the full-refresh safety rules; it does not bypass confirmation.
+
 ## Verification
 
 ```powershell

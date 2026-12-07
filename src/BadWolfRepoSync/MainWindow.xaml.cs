@@ -29,6 +29,7 @@ public partial class MainWindow : Window
         settings = store.LoadSettings();
         ThemeManager.Apply(settings.DarkTheme);
         InitializeComponent();
+        InitializeShortcuts();
         var version = typeof(MainWindow).Assembly.GetName().Version;
         VersionLabel.Text = version == null ? "v?" : $"v{version.Major}.{version.Minor}.{Math.Max(0, version.Build)}";
         Title = $"BadWolfRepoSync {VersionLabel.Text}";
@@ -317,11 +318,29 @@ public partial class MainWindow : Window
         if (mirror)
             canApply &= allVisible && plan!.Rows.All(r => r.CanApply && r.IsSelected && r.MergedFile == null);
         ApplyButton.IsEnabled = canApply;
-        ApplyButton.ToolTip = mirror && !allVisible
+        SetShortcutToolTip(ApplyButton, mirror && !allVisible
             ? "Clear the filter or show every difference before a full refresh."
             : mirror && !canApply
                 ? "A full refresh requires all differences to be applicable and selected."
-                : "Apply only the selected files visible in the table after confirmation.";
+                : "Apply only the selected files visible in the table after confirmation.");
+        UpdateRowActionAvailability();
+    }
+
+    private void ChangesSelectionChanged(object sender, SelectionChangedEventArgs e) =>
+        UpdateRowActionAvailability();
+
+    private void UpdateRowActionAvailability()
+    {
+        // Selection events may be raised while InitializeComponent is still
+        // creating the file action buttons.
+        if (ClearMergeButton == null || Changes == null) return;
+        var row = plan != null && Changes.SelectedItem is ChangeRow selected &&
+            Changes.Items.Contains(selected) ? selected : null;
+        PreviewSourceButton.IsEnabled = EditSourceButton.IsEnabled = row?.SourceHash != null;
+        PreviewDestinationButton.IsEnabled = EditDestinationButton.IsEnabled = row?.DestinationHash != null;
+        MergeButton.IsEnabled = plan?.Direction == SyncDirection.GitHubToAzure &&
+            row is { CanApply: true, SourceHash: not null, DestinationHash: not null, BaseHash: not null };
+        ClearMergeButton.IsEnabled = row?.MergedFile != null;
     }
 
     private void SetSelection(Func<ChangeRow, bool> predicate, bool includeHidden = false)
