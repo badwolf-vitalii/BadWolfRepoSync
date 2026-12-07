@@ -15,6 +15,7 @@ public partial class MainWindow : Window
     private readonly LocalStore store;
     private readonly SyncEngine engine;
     private readonly AppSettings settings;
+    private readonly Action<ProcessStartInfo> startGitExtensions;
     private ScanPlan? plan;
     private bool busy;
     private bool loading;
@@ -24,9 +25,10 @@ public partial class MainWindow : Window
 
     public MainWindow() : this(new LocalStore()) { }
 
-    internal MainWindow(LocalStore store)
+    internal MainWindow(LocalStore store, Action<ProcessStartInfo>? startGitExtensions = null)
     {
         this.store = store;
+        this.startGitExtensions = startGitExtensions ?? GitExtensionsLauncher.Open;
         settings = store.LoadSettings();
         ThemeManager.Apply(settings.DarkTheme);
         InitializeComponent();
@@ -269,10 +271,40 @@ public partial class MainWindow : Window
     }
 
     private void OpenGitHubInGitExtensions(object sender, RoutedEventArgs e) =>
-        Run(() => GitExtensionsLauncher.Open(settings.GitExtensionsPath, GitHubPath.Text));
+        OpenRepositoryInGitExtensions(GitHubPath.Text);
 
     private void OpenAzureInGitExtensions(object sender, RoutedEventArgs e) =>
-        Run(() => GitExtensionsLauncher.Open(settings.GitExtensionsPath, AzurePath.Text));
+        OpenRepositoryInGitExtensions(AzurePath.Text);
+
+    private void OpenRepositoryInGitExtensions(string repository)
+    {
+        // The executable and repository may have become available since the
+        // last activation. Do not rely on the cached button state.
+        RefreshRepositoryButtons();
+        if (!GitExtensionsLauncher.IsAvailable(settings.GitExtensionsPath))
+        {
+            Status.Text = "Configure a valid GitExtensions.exe path in External tools.";
+            return;
+        }
+
+        if (!Directory.Exists(repository.Trim()))
+        {
+            Status.Text = "Select an existing repository root first.";
+            return;
+        }
+
+        try
+        {
+            var info = GitExtensionsLauncher.CreateStartInfo(settings.GitExtensionsPath, repository);
+            startGitExtensions(info);
+            Status.Text = "Requested Git Extensions: " + info.WorkingDirectory;
+        }
+        catch (Exception ex)
+        {
+            Status.Text = ex.Message;
+            MessageBox.Show(this, ex.Message, Title, MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
 
     private void Browse(System.Windows.Controls.TextBox target)
     {
@@ -313,6 +345,7 @@ public partial class MainWindow : Window
         {
             MainContent.IsEnabled = true;
             busy = false;
+            RefreshRepositoryButtons();
             RestoreKeyboardFocus();
         }
     }

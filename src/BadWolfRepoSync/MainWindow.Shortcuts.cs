@@ -7,7 +7,7 @@ namespace BadWolfRepoSync;
 
 public partial class MainWindow
 {
-    private sealed record Shortcut(FrameworkElement Target, Action Invoke);
+    private sealed record Shortcut(FrameworkElement Target, Action Invoke, bool RequiresAvailableTarget);
 
     private readonly Dictionary<(Key Key, ModifierKeys Modifiers), Shortcut> shortcuts = new();
 
@@ -21,8 +21,10 @@ public partial class MainWindow
         Register(Key.F5, none, GitHubPullButton);
         Register(Key.F6, none, GitHubPullAndSyncButton);
         Register(Key.Enter, ctrl, ApplyButton);
-        Register(Key.F7, none, GitHubGitExtensions);
-        Register(Key.F8, none, AzureGitExtensions);
+        Register(Key.F7, none, GitHubGitExtensions, () => OpenRepositoryInGitExtensions(GitHubPath.Text),
+            requiresAvailableTarget: false);
+        Register(Key.F8, none, AzureGitExtensions, () => OpenRepositoryInGitExtensions(AzurePath.Text),
+            requiresAvailableTarget: false);
         Register(Key.F7, ctrl, GitHubOpenButton);
         Register(Key.F8, ctrl, AzureOpenButton);
         Register(Key.F9, none, ScanToAzureButton);
@@ -41,14 +43,19 @@ public partial class MainWindow
         Register(Key.S, ctrl, SaveProfileButton);
         Register(Key.N, ctrl, NewProfileButton);
         Register(Key.Delete, ctrl | shift, DeleteProfileButton);
+
+        // Handle even preview events already marked handled by a WPF class
+        // handler. Keep input scoped to this window, not the whole process.
+        AddHandler(Keyboard.PreviewKeyDownEvent, new KeyEventHandler(WindowPreviewKeyDown), handledEventsToo: true);
     }
 
     private void Register(Key key, ModifierKeys modifiers, Button button) =>
         Register(key, modifiers, button, () => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, button)));
 
-    private void Register(Key key, ModifierKeys modifiers, FrameworkElement target, Action invoke)
+    private void Register(Key key, ModifierKeys modifiers, FrameworkElement target, Action invoke,
+        bool requiresAvailableTarget = true)
     {
-        shortcuts.Add((key, modifiers), new Shortcut(target, invoke));
+        shortcuts.Add((key, modifiers), new Shortcut(target, invoke, requiresAvailableTarget));
         string accelerator = (modifiers.HasFlag(ModifierKeys.Control) ? "Ctrl+" : "") +
             (modifiers.HasFlag(ModifierKeys.Shift) ? "Shift+" : "") +
             (key == Key.Enter ? "Enter" : key == Key.Escape ? "Esc" : key == Key.Delete ? "Del" : key.ToString());
@@ -98,12 +105,13 @@ public partial class MainWindow
     {
         if (!shortcuts.TryGetValue((key, modifiers), out var shortcut)) return false;
 
-        // Consume known gestures but never repeat them, bypass disabled
-        // controls, or start another operation while the window is busy.
-        // Visibility here is the control's own value, not IsVisible:
-        // repository shortcuts still work when the settings panel is collapsed.
-        if (!isRepeat && !busy && IsEnabled && shortcut.Target.IsEnabled &&
-            shortcut.Target.Visibility == Visibility.Visible)
+        // Consume known gestures without repeating or starting another
+        // operation while busy. Most commands share the button's availability.
+        // Git Extensions commands validate their paths at execution time;
+        // a stale disabled/collapsed button must not silently block F7/F8.
+        if (!isRepeat && !busy && IsEnabled &&
+            (!shortcut.RequiresAvailableTarget ||
+                (shortcut.Target.IsEnabled && shortcut.Target.Visibility == Visibility.Visible)))
             shortcut.Invoke();
 
         return true;

@@ -4,7 +4,7 @@
         xmlns:core="clr-namespace:BadWolfRepoSync.Core;assembly=BadWolfRepoSync.Core"
         Style="{StaticResource AppWindowStyle}"
         Title="BadWolfRepoSync" Height="820" Width="1280" MinWidth="960" MinHeight="570"
-        WindowStartupLocation="CenterScreen" Activated="WindowActivated" ContentRendered="WindowContentRendered" PreviewKeyDown="WindowPreviewKeyDown">
+        WindowStartupLocation="CenterScreen" Activated="WindowActivated" ContentRendered="WindowContentRendered">
     <Window.Resources>
         <Style x:Key="RepositoryActionButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
             <Setter Property="Width" Value="34"/>
