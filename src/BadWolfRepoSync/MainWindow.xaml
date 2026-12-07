@@ -4,7 +4,7 @@
         xmlns:core="clr-namespace:BadWolfRepoSync.Core;assembly=BadWolfRepoSync.Core"
         Style="{StaticResource AppWindowStyle}"
         Title="BadWolfRepoSync" Height="820" Width="1280" MinWidth="960" MinHeight="570"
-        WindowStartupLocation="CenterScreen" Activated="WindowActivated">
+        WindowStartupLocation="CenterScreen" Activated="WindowActivated" PreviewKeyDown="WindowPreviewKeyDown">
     <Window.Resources>
         <Style x:Key="RepositoryActionButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
             <Setter Property="Width" Value="34"/>
@@ -72,9 +72,9 @@
             <DockPanel>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button x:Name="ThemeToggle" Style="{StaticResource ThemeToggleButtonStyle}" Content="☾ Dark" Click="ToggleTheme" ToolTip="Switch light/dark appearance" AutomationProperties.Name="Switch light/dark appearance"/>
-                    <Button Style="{StaticResource HeaderButtonStyle}" Content="External tools" Click="ConfigureTools"/>
-                    <Button Style="{StaticResource HeaderButtonStyle}" Content="History" Click="ShowHistory"/>
-                    <Button Style="{StaticResource HeaderButtonStyle}" Content="Undo / recover last" Click="Undo" Margin="0"/>
+                    <Button x:Name="ExternalToolsButton" Style="{StaticResource HeaderButtonStyle}" Content="External tools" Click="ConfigureTools"/>
+                    <Button x:Name="HistoryButton" Style="{StaticResource HeaderButtonStyle}" Content="History" Click="ShowHistory"/>
+                    <Button x:Name="UndoButton" Style="{StaticResource HeaderButtonStyle}" Content="Undo / recover last" Click="Undo" Margin="0"/>
                 </StackPanel>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <Image x:Name="HeaderIcon" Width="34" Height="34" Margin="0,0,9,0"
@@ -124,9 +124,9 @@
                         <TextBox x:Name="ProfileName" Grid.Column="2" AutomationProperties.Name="Profile name" Height="30"/>
                     </Grid>
                     <StackPanel Grid.Column="2" Orientation="Horizontal">
-                        <Button Content="New" Click="NewProfile"/>
-                        <Button Content="Save profile" Click="SaveProfile" Style="{StaticResource PrimaryButtonStyle}"/>
-                        <Button Content="Delete" ToolTip="Delete profile" Click="DeleteProfile" Style="{StaticResource DangerButtonStyle}" Margin="0"/>
+                        <Button x:Name="NewProfileButton" Content="New" Click="NewProfile"/>
+                        <Button x:Name="SaveProfileButton" Content="Save profile" Click="SaveProfile" Style="{StaticResource PrimaryButtonStyle}"/>
+                        <Button x:Name="DeleteProfileButton" Content="Delete" ToolTip="Delete profile" Click="DeleteProfile" Style="{StaticResource DangerButtonStyle}" Margin="0"/>
                     </StackPanel>
 
                     <StackPanel Grid.Row="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,6,8,0">
@@ -196,11 +196,11 @@
             <Border Grid.Row="1" Style="{StaticResource CardStyle}" Padding="8,6" Margin="0,0,0,8">
                 <DockPanel>
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                        <Button Content="Scan GitHub → Azure" Click="ScanToAzure" Style="{StaticResource PrimaryButtonStyle}"/>
-                        <Button Content="Scan Azure → GitHub" Click="ScanToGitHub" Margin="0"/>
+                        <Button x:Name="ScanToAzureButton" Content="Scan GitHub → Azure" Click="ScanToAzure" Style="{StaticResource PrimaryButtonStyle}"/>
+                        <Button x:Name="ScanToGitHubButton" Content="Scan Azure → GitHub" Click="ScanToGitHub" Margin="0"/>
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <Button x:Name="ProjectSettingsToggle" Content="Hide project settings" Click="ToggleProjectSettings"/>
+                        <Button x:Name="ProjectSettingsToggle" Content="Hide project settings" Click="ToggleProjectSettings" ToolTip="Hide or show project settings"/>
                         <TextBlock x:Name="CurrentProfileLabel" Foreground="{DynamicResource MutedBrush}" FontSize="12"
                                    VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="300" Margin="6,0,0,0"/>
                     </StackPanel>
@@ -250,7 +250,7 @@
                     </Grid>
                     <DataGrid x:Name="Changes" Grid.Row="2" AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False"
                               SelectionMode="Single" SelectionUnit="FullRow" IsReadOnly="False" HeadersVisibility="Column"
-                              MouseDoubleClick="GridDoubleClick" PreviewKeyDown="ChangesPreviewKeyDown">
+                              MouseDoubleClick="GridDoubleClick" PreviewKeyDown="ChangesPreviewKeyDown" SelectionChanged="ChangesSelectionChanged">
                         <DataGrid.Columns>
                             <DataGridTemplateColumn Header="Apply" Width="56" CanUserSort="False">
                                 <DataGridTemplateColumn.CellTemplate>
@@ -277,12 +277,12 @@
                     <Border Grid.Row="3" BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,1,0,0" Padding="8,5,4,2">
                         <WrapPanel>
                             <Button Content="Diff" Click="Diff" ToolTip="Compare the selected file (Enter or double-click)" Margin="0,0,5,3"/>
-                            <Button Content="Preview source" Click="PreviewSource" Margin="0,0,5,3"/>
-                            <Button Content="Preview destination" Click="PreviewDestination" Margin="0,0,5,3"/>
-                            <Button Content="Edit source" Click="EditSource" Margin="0,0,5,3"/>
-                            <Button Content="Edit destination" Click="EditDestination" Margin="0,0,5,3"/>
-                            <Button Content="Three-way merge..." Click="Merge" Margin="0,0,5,3"/>
-                            <Button Content="Clear merge result" Click="ClearMerge" Margin="0,0,5,3"/>
+                            <Button x:Name="PreviewSourceButton" Content="Preview source" Click="PreviewSource" Margin="0,0,5,3"/>
+                            <Button x:Name="PreviewDestinationButton" Content="Preview destination" Click="PreviewDestination" Margin="0,0,5,3"/>
+                            <Button x:Name="EditSourceButton" Content="Edit source" Click="EditSource" Margin="0,0,5,3"/>
+                            <Button x:Name="EditDestinationButton" Content="Edit destination" Click="EditDestination" Margin="0,0,5,3"/>
+                            <Button x:Name="MergeButton" Content="Three-way merge..." Click="Merge" Margin="0,0,5,3"/>
+                            <Button x:Name="ClearMergeButton" Content="Clear merge result" Click="ClearMerge" Margin="0,0,5,3"/>
                         </WrapPanel>
                     </Border>
                 </Grid>

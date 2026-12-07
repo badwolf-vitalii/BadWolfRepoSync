@@ -1,0 +1,105 @@
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Input;
+
+namespace BadWolfRepoSync;
+
+public partial class MainWindow
+{
+    private sealed record Shortcut(FrameworkElement Target, Action Invoke);
+
+    private readonly Dictionary<(Key Key, ModifierKeys Modifiers), Shortcut> shortcuts = new();
+
+    private void InitializeShortcuts()
+    {
+        const ModifierKeys none = ModifierKeys.None;
+        const ModifierKeys ctrl = ModifierKeys.Control;
+        const ModifierKeys shift = ModifierKeys.Shift;
+
+        Register(Key.F3, none, Filter, () => Filter.Focus());
+        Register(Key.F5, none, GitHubPullButton);
+        Register(Key.F6, none, GitHubPullAndSyncButton);
+        Register(Key.Enter, ctrl, ApplyButton);
+        Register(Key.F7, none, GitHubGitExtensions);
+        Register(Key.F8, none, AzureGitExtensions);
+        Register(Key.F7, ctrl, GitHubOpenButton);
+        Register(Key.F8, ctrl, AzureOpenButton);
+        Register(Key.F9, none, ScanToAzureButton);
+        Register(Key.F9, ctrl, ScanToGitHubButton);
+        Register(Key.Z, ctrl, UndoButton);
+        Register(Key.Escape, none, ExternalToolsButton);
+        Register(Key.F1, ctrl, ProjectSettingsToggle);
+        Register(Key.F10, none, HistoryButton);
+        Register(Key.F2, none, IgnoreRules, FocusIgnorePatterns);
+        Register(Key.F5, shift, EditSourceButton);
+        Register(Key.F6, shift, EditDestinationButton);
+        Register(Key.F3, ctrl, MergeButton);
+        Register(Key.Delete, ctrl, ClearMergeButton);
+        Register(Key.S, ctrl | shift, PreviewSourceButton);
+        Register(Key.D, ctrl | shift, PreviewDestinationButton);
+        Register(Key.S, ctrl, SaveProfileButton);
+        Register(Key.N, ctrl, NewProfileButton);
+        Register(Key.Delete, ctrl | shift, DeleteProfileButton);
+    }
+
+    private void Register(Key key, ModifierKeys modifiers, Button button) =>
+        Register(key, modifiers, button, () => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, button)));
+
+    private void Register(Key key, ModifierKeys modifiers, FrameworkElement target, Action invoke)
+    {
+        shortcuts.Add((key, modifiers), new Shortcut(target, invoke));
+        string accelerator = (modifiers.HasFlag(ModifierKeys.Control) ? "Ctrl+" : "") +
+            (modifiers.HasFlag(ModifierKeys.Shift) ? "Shift+" : "") +
+            (key == Key.Enter ? "Enter" : key == Key.Escape ? "Esc" : key == Key.Delete ? "Del" : key.ToString());
+        AutomationProperties.SetAcceleratorKey(target, accelerator);
+        ToolTipService.SetShowOnDisabled(target, true);
+        string description = target.ToolTip as string ??
+            (target is Button button ? button.Content as string : null) ??
+            AutomationProperties.GetName(target);
+        SetShortcutToolTip(target, description);
+    }
+
+    // Use the registered accelerator even when a tooltip is updated dynamically.
+    private static void SetShortcutToolTip(FrameworkElement target, string description)
+    {
+        string accelerator = AutomationProperties.GetAcceleratorKey(target);
+        target.ToolTip = string.IsNullOrEmpty(accelerator)
+            ? description : description + " (" + accelerator + ")";
+    }
+
+    private void FocusIgnorePatterns()
+    {
+        if (ProjectSettings.Visibility != Visibility.Visible)
+            ToggleProjectSettings(ProjectSettingsToggle, new RoutedEventArgs());
+        ProjectSettings.UpdateLayout();
+        IgnoreRules.Focus();
+    }
+
+    internal FrameworkElement? ShortcutTarget(Key key, ModifierKeys modifiers) =>
+        shortcuts.TryGetValue((key, modifiers), out var shortcut) ? shortcut.Target : null;
+
+    // The preview handler runs before text fields, buttons and the DataGrid
+    // process the key. Exact modifiers prevent overlapping shortcuts.
+    private void WindowPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (ShortcutTarget(e.Key, e.KeyboardDevice.Modifiers) == null) return;
+        e.Handled = true;
+        HandleShortcut(e.Key, e.KeyboardDevice.Modifiers, e.IsRepeat);
+    }
+
+    internal bool HandleShortcut(Key key, ModifierKeys modifiers, bool isRepeat = false)
+    {
+        if (!shortcuts.TryGetValue((key, modifiers), out var shortcut)) return false;
+
+        // Consume known gestures but never repeat them, bypass disabled
+        // controls, or start another operation while the window is busy.
+        // Visibility here is the control's own value, not IsVisible:
+        // repository shortcuts still work when the settings panel is collapsed.
+        if (!isRepeat && !busy && IsEnabled && shortcut.Target.IsEnabled &&
+            shortcut.Target.Visibility == Visibility.Visible)
+            shortcut.Invoke();
+
+        return true;
+    }
+}
