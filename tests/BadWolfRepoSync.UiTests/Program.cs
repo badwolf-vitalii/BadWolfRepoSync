@@ -197,7 +197,7 @@ internal static class Program
             File.WriteAllText(Path.Combine(remote, "src", "new.cs"), "new");
             Git(remote, "add", ".");
             Git(remote, "commit", "-m", "remote update");
-            Pull(true);
+            TestFocusAfterPullAndSync(window);
             var rows = Rows();
             Check(rows.Length == 2 && rows.Single(row => row.RelativePath == "shared.cs") is { Kind: ChangeKind.Modified, IsSelected: true } &&
                 rows.Single(row => row.RelativePath == "new.cs") is { Kind: ChangeKind.Added, IsSelected: false } &&
@@ -235,6 +235,81 @@ internal static class Program
                 "Overlapping roots are rejected before starting another pull");
         }
         finally { window.Close(); }
+    }
+
+    private static void TestFocusAfterPullAndSync(MainWindow window)
+    {
+        var content = Find<Grid>(window, "MainContent");
+        var filter = Find<TextBox>(window, "Filter");
+        var profileName = Find<TextBox>(window, "ProfileName");
+        var apply = Find<Button>(window, "ApplyButton");
+        window.Show();
+        try
+        {
+            window.Activate();
+            Complete(async () =>
+            {
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                bool active = window.IsActive;
+                if (active)
+                {
+                    Check(window.IsKeyboardFocusWithin, "Startup has keyboard focus for shortcuts");
+                    Check(profileName.Focus() && profileName.IsKeyboardFocused, "Fixture establishes focus before F6");
+                }
+                else Console.WriteLine("SKIP: Interactive desktop is unavailable; physical keyboard-focus assertions require an active window.");
+
+                bool locked = false;
+                bool windowKeptEnabled = false;
+                var completed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                void LockChanged(object sender, DependencyPropertyChangedEventArgs e)
+                {
+                    if (!content.IsEnabled)
+                    {
+                        locked = true;
+                        windowKeptEnabled = window.IsEnabled;
+                    }
+                    else if (locked) completed.TrySetResult(true);
+                }
+                content.IsEnabledChanged += LockChanged;
+                try
+                {
+                    Check(window.HandleShortcut(Key.F6, ModifierKeys.None), "F6 invokes Pull & Sync");
+                    Check(locked, "F6 enters the shared operation lock");
+                    await completed.Task.WaitAsync(TimeSpan.FromSeconds(45));
+                    await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                }
+                finally { content.IsEnabledChanged -= LockChanged; }
+
+                Check(windowKeptEnabled,
+                    "Pull & Sync locks content without disabling the native window");
+                Check(content.IsEnabled && window.IsEnabled && apply.IsEnabled,
+                    "Pull & Sync unlocks controls and enables Apply");
+                if (active && window.IsActive)
+                    Check(profileName.IsKeyboardFocused && window.IsKeyboardFocusWithin,
+                        "F6 restores previous keyboard focus without Tab or window activation");
+
+                // Cover the shared lock for scans, Apply, Undo and other
+                // asynchronous commands. A focused control can become invalid.
+                if (active && window.IsActive) profileName.Focus();
+                bool sharedLock = false;
+                bool shortcutSuppressed = false;
+                await window.RunAsync(async () =>
+                {
+                    await Dispatcher.Yield(DispatcherPriority.Background);
+                    sharedLock = window.IsEnabled && !content.IsEnabled && !filter.IsEnabled;
+                    shortcutSuppressed = window.HandleShortcut(Key.N, ModifierKeys.Control) &&
+                        profileName.Text == "Pull & Sync fixture";
+                    profileName.IsEnabled = false;
+                });
+                Check(sharedLock, "Shared async lock keeps the window enabled and disables controls");
+                Check(shortcutSuppressed, "Busy window consumes shortcuts without starting another action");
+                Check(content.IsEnabled && window.IsEnabled, "Shared async lock releases all controls");
+                if (active && window.IsActive)
+                    Check(filter.IsKeyboardFocused, "Invalid previous focus falls back to Filter");
+                profileName.IsEnabled = true;
+            });
+        }
+        finally { window.Hide(); }
     }
 
     private static void TestLastActiveProfile(string root)

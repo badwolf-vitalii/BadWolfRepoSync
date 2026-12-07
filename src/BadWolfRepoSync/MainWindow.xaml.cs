@@ -19,6 +19,7 @@ public partial class MainWindow : Window
     private bool busy;
     private bool loading;
     private bool updatingSelection;
+    private UIElement? focusBeforeOperation;
     private Guid profileId = Guid.NewGuid();
 
     public MainWindow() : this(new LocalStore()) { }
@@ -142,7 +143,42 @@ public partial class MainWindow : Window
         UpdateProjectSettingsLabel();
     }
 
-    private void WindowActivated(object? sender, EventArgs e) => RefreshRepositoryButtons();
+    private void WindowActivated(object? sender, EventArgs e)
+    {
+        RefreshRepositoryButtons();
+        RestoreKeyboardFocus();
+    }
+
+    private void WindowContentRendered(object? sender, EventArgs e) => RestoreKeyboardFocus();
+
+    private bool IsUsableFocusTarget(UIElement? element) =>
+        element is { IsEnabled: true, IsVisible: true, Focusable: true } &&
+        MainContent.IsAncestorOf(element);
+
+    private void RestoreKeyboardFocus()
+    {
+        // Never activate this window or steal focus from another application.
+        // If an operation finishes while inactive, Activated will restore it.
+        if (busy || !IsLoaded || !IsActive || !IsVisible || !IsEnabled ||
+            WindowState == WindowState.Minimized) return;
+
+        var previous = focusBeforeOperation;
+        focusBeforeOperation = null;
+        if (IsUsableFocusTarget(previous) && previous!.Focus()) return;
+        if (previous == null && IsUsableFocusTarget(Keyboard.FocusedElement as UIElement)) return;
+
+        // A new scan may remove the previously focused row or disable its
+        // action button. Use the always-available Filter instead.
+        Filter.Focus();
+    }
+
+    protected override void OnClosing(CancelEventArgs e)
+    {
+        base.OnClosing(e);
+        // Keep the existing operation lock even though the window itself
+        // remains enabled, including when Alt+F4 or the title-bar X is used.
+        if (busy) e.Cancel = true;
+    }
 
     private void RefreshRepositoryButtons()
     {
@@ -258,14 +294,27 @@ public partial class MainWindow : Window
         try { action(); }
         catch (Exception ex) { MessageBox.Show(this, ex.Message, Title, MessageBoxButton.OK, MessageBoxImage.Error); }
     }
-    private async Task RunAsync(Func<Task> action)
+    internal async Task RunAsync(Func<Task> action)
     {
         if (busy) return;
+        focusBeforeOperation = Keyboard.FocusedElement as UIElement;
+        if (!IsUsableFocusTarget(focusBeforeOperation)) focusBeforeOperation = null;
         busy = true;
-        IsEnabled = false;
-        try { await action(); }
+        try
+        {
+            // Disabling the Window itself disables its native HWND and may
+            // leave it without keyboard focus after an asynchronous action.
+            // Keep the window active while locking all interactive content.
+            MainContent.IsEnabled = false;
+            await action();
+        }
         catch (Exception ex) { MessageBox.Show(this, ex.Message, Title, MessageBoxButton.OK, MessageBoxImage.Error); Status.Text = ex.Message; }
-        finally { IsEnabled = true; busy = false; }
+        finally
+        {
+            MainContent.IsEnabled = true;
+            busy = false;
+            RestoreKeyboardFocus();
+        }
     }
     internal async Task Scan(SyncDirection direction)
     {
