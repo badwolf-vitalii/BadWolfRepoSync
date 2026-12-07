@@ -42,9 +42,9 @@ internal static class GitExtensionsLauncher
         return info;
     }
 
-    internal static void Open(string executable, string repository)
+    internal static void Open(ProcessStartInfo info)
     {
-        using var process = Process.Start(CreateStartInfo(executable, repository))
+        using var process = Process.Start(info)
             ?? throw new InvalidOperationException("Could not start Git Extensions.");
     }
 }

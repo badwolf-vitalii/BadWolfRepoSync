@@ -179,8 +179,10 @@ internal static class Program
 
         var store = new LocalStore(Path.Combine(root, "pull-sync-store"));
         var profile = new ProjectProfile { Name = "Pull & Sync fixture", GitHubPath = github, AzurePath = azure };
-        store.SaveSettings(new AppSettings { Profiles = new() { profile }, LastProfileId = profile.Id });
-        var window = new MainWindow(store);
+        string gitExtensions = Path.Combine(root, "Late GitExtensions.exe");
+        store.SaveSettings(new AppSettings { Profiles = new() { profile }, LastProfileId = profile.Id, GitExtensionsPath = gitExtensions });
+        var launches = new List<ProcessStartInfo>();
+        var window = new MainWindow(store, launches.Add);
         var table = Find<DataGrid>(window, "Changes");
         var apply = Find<Button>(window, "ApplyButton");
         var summary = Find<TextBlock>(window, "ScanSummary");
@@ -197,7 +199,7 @@ internal static class Program
             File.WriteAllText(Path.Combine(remote, "src", "new.cs"), "new");
             Git(remote, "add", ".");
             Git(remote, "commit", "-m", "remote update");
-            Pull(true);
+            TestFocusAfterPullAndSync(window, gitExtensions, github, azure, launches);
             var rows = Rows();
             Check(rows.Length == 2 && rows.Single(row => row.RelativePath == "shared.cs") is { Kind: ChangeKind.Modified, IsSelected: true } &&
                 rows.Single(row => row.RelativePath == "new.cs") is { Kind: ChangeKind.Added, IsSelected: false } &&
@@ -235,6 +237,134 @@ internal static class Program
                 "Overlapping roots are rejected before starting another pull");
         }
         finally { window.Close(); }
+    }
+
+    private static void TestFocusAfterPullAndSync(MainWindow window, string gitExtensions,
+        string github, string azure, List<ProcessStartInfo> launches)
+    {
+        var content = Find<Grid>(window, "MainContent");
+        var filter = Find<TextBox>(window, "Filter");
+        var profileName = Find<TextBox>(window, "ProfileName");
+        var apply = Find<Button>(window, "ApplyButton");
+        window.Show();
+        try
+        {
+            window.Activate();
+            Complete(async () =>
+            {
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                bool active = window.IsActive;
+                if (active)
+                {
+                    Check(window.IsKeyboardFocusWithin, "Startup has keyboard focus for shortcuts");
+                    Check(profileName.Focus() && profileName.IsKeyboardFocused, "Fixture establishes focus before F6");
+                }
+                else Console.WriteLine("SKIP: Interactive desktop is unavailable; physical keyboard-focus assertions require an active window.");
+
+                bool locked = false;
+                bool windowKeptEnabled = false;
+                var completed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                void LockChanged(object sender, DependencyPropertyChangedEventArgs e)
+                {
+                    if (!content.IsEnabled)
+                    {
+                        locked = true;
+                        windowKeptEnabled = window.IsEnabled;
+                    }
+                    else if (locked) completed.TrySetResult(true);
+                }
+                content.IsEnabledChanged += LockChanged;
+                try
+                {
+                    Check(window.HandleShortcut(Key.F6, ModifierKeys.None), "F6 invokes Pull & Sync");
+                    Check(locked, "F6 enters the shared operation lock");
+                    await completed.Task.WaitAsync(TimeSpan.FromSeconds(45));
+                    await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                }
+                finally { content.IsEnabledChanged -= LockChanged; }
+
+                Check(windowKeptEnabled,
+                    "Pull & Sync locks content without disabling the native window");
+                Check(content.IsEnabled && window.IsEnabled && apply.IsEnabled,
+                    "Pull & Sync unlocks controls and enables Apply");
+                if (active && window.IsActive)
+                    Check(profileName.IsKeyboardFocused && window.IsKeyboardFocusWithin,
+                        "F6 restores previous keyboard focus without Tab or window activation");
+
+                // Unlike the mapping tests, route the actual WPF preview
+                // event from the focused control after the real Pull & Sync.
+                // Substitute only the process start; real path validation and
+                // argument construction still run.
+                void PressKey(Key key)
+                {
+                    var source = PresentationSource.FromVisual(window)
+                        ?? throw new InvalidOperationException("Window has no presentation source");
+                    var target = window.IsKeyboardFocusWithin && Keyboard.FocusedElement is UIElement focused
+                        ? focused : filter;
+                    var args = new KeyEventArgs(Keyboard.PrimaryDevice, source, Environment.TickCount, key)
+                    {
+                        RoutedEvent = Keyboard.PreviewKeyDownEvent
+                    };
+                    target.RaiseEvent(args);
+                    Check(args.Handled, key + " routed to the window shortcut handler");
+                }
+
+                Check(Find<Button>(window, "GitHubGitExtensions").Visibility == Visibility.Collapsed,
+                    "Unavailable Git Extensions button starts collapsed");
+                File.WriteAllBytes(gitExtensions, Array.Empty<byte>());
+                PressKey(Key.F7);
+                Check(launches.Count == 1 &&
+                    launches[0].FileName == gitExtensions &&
+                    launches[0].WorkingDirectory == github &&
+                    launches[0].ArgumentList.SequenceEqual(new[] { "browse", github }),
+                    "F7 launches Git Extensions immediately after F6 even with stale button availability");
+                Check(Find<Button>(window, "GitHubGitExtensions").Visibility == Visibility.Visible,
+                    "F7 refreshes repository action availability");
+
+                PressKey(Key.F8);
+                Check(launches.Count == 2 && launches[1].WorkingDirectory == azure &&
+                    launches[1].ArgumentList.SequenceEqual(new[] { "browse", azure }),
+                    "F8 uses the same direct launch route for Azure");
+
+                window.HandleShortcut(Key.F1, ModifierKeys.Control);
+                Check(Find<Border>(window, "ProjectSettings").Visibility == Visibility.Collapsed,
+                    "Project settings collapsed for shortcut regression");
+                PressKey(Key.F7);
+                Check(launches.Count == 3 && launches[2].WorkingDirectory == github,
+                    "F7 works with project settings hidden");
+                window.HandleShortcut(Key.F1, ModifierKeys.Control);
+
+                // Cover the shared lock for scans, Apply, Undo and other
+                // asynchronous commands. A focused control can become invalid.
+                if (active && window.IsActive) profileName.Focus();
+                bool sharedLock = false;
+                bool shortcutSuppressed = false;
+                await window.RunAsync(async () =>
+                {
+                    await Dispatcher.Yield(DispatcherPriority.Background);
+                    sharedLock = window.IsEnabled && !content.IsEnabled && !filter.IsEnabled;
+                    shortcutSuppressed = window.HandleShortcut(Key.N, ModifierKeys.Control) &&
+                        window.HandleShortcut(Key.F7, ModifierKeys.None) &&
+                        launches.Count == 3 && profileName.Text == "Pull & Sync fixture";
+                    profileName.IsEnabled = false;
+                });
+                Check(sharedLock, "Shared async lock keeps the window enabled and disables controls");
+                Check(shortcutSuppressed, "Busy window consumes shortcuts without starting another action");
+                Check(content.IsEnabled && window.IsEnabled, "Shared async lock releases all controls");
+                if (active && window.IsActive)
+                    Check(filter.IsKeyboardFocused, "Invalid previous focus falls back to Filter");
+                profileName.IsEnabled = true;
+
+                window.HandleShortcut(Key.F7, ModifierKeys.None, isRepeat: true);
+                Check(launches.Count == 3, "Holding F7 does not launch another Git Extensions process");
+                File.Delete(gitExtensions);
+                PressKey(Key.F7);
+                Check(launches.Count == 3 &&
+                    Find<TextBlock>(window, "Status").Text.Contains("Configure a valid GitExtensions.exe"),
+                    "Unavailable Git Extensions shortcut gives a diagnostic instead of silently doing nothing");
+            });
+        }
+        finally { window.Hide(); }
     }
 
     private static void TestLastActiveProfile(string root)
@@ -453,7 +583,9 @@ internal static class Program
                 window.HandleShortcut(Key.F6, shift) && window.HandleShortcut(Key.F3, ctrl) &&
                 window.HandleShortcut(Key.Delete, ctrl) && window.HandleShortcut(Key.S, ctrl | shift) &&
                 window.HandleShortcut(Key.D, ctrl | shift),
-                "Unavailable repository, Apply and file commands are consumed without invoking their actions");
+                "Unavailable repository, Apply and file commands are consumed without starting external processes");
+            Check(Find<TextBlock>(window, "Status").Text.Contains("Configure a valid GitExtensions.exe"),
+                "Unavailable Git Extensions commands explain the configuration problem");
 
             Check(window.HandleShortcut(Key.N, ctrl) && profiles.SelectedItem == null && name.Text == "",
                 "Ctrl+N invokes the actual New profile action");
