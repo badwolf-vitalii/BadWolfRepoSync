@@ -81,11 +81,17 @@ public partial class MainWindow
 
     // The preview handler runs before text fields, buttons and the DataGrid
     // process the key. Exact modifiers prevent overlapping shortcuts.
+    internal static Key ShortcutKey(Key key, Key systemKey) =>
+        key == Key.System ? systemKey : key;
+
     private void WindowPreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (ShortcutTarget(e.Key, e.KeyboardDevice.Modifiers) == null) return;
+        // Windows delivers F10 as a system key even without Alt.
+        Key key = ShortcutKey(e.Key, e.SystemKey);
+        ModifierKeys modifiers = e.KeyboardDevice.Modifiers;
+        if (ShortcutTarget(key, modifiers) == null) return;
         e.Handled = true;
-        HandleShortcut(e.Key, e.KeyboardDevice.Modifiers, e.IsRepeat);
+        HandleShortcut(key, modifiers, e.IsRepeat);
     }
 
     internal bool HandleShortcut(Key key, ModifierKeys modifiers, bool isRepeat = false)

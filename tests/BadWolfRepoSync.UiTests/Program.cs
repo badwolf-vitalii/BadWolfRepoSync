@@ -421,6 +421,11 @@ internal static class Program
                     System.Windows.Automation.AutomationProperties.GetAcceleratorKey(target) == binding.Label &&
                     ToolTipService.GetShowOnDisabled(target), binding.Label + " maps to " + binding.Target + " and is documented");
             }
+            Check(ReferenceEquals(window.ShortcutTarget(MainWindow.ShortcutKey(Key.System, Key.F10), none),
+                Find<Button>(window, "HistoryButton")) &&
+                window.ShortcutTarget(MainWindow.ShortcutKey(Key.System, Key.F10), ModifierKeys.Alt) == null &&
+                MainWindow.ShortcutKey(Key.F5, Key.None) == Key.F5,
+                "F10 system-key input resolves to History without accepting Alt+F10");
             Check(!window.HandleShortcut(Key.Enter, none) && !window.HandleShortcut(Key.Space, none) &&
                 !window.HandleShortcut(Key.F5, ctrl | shift) && !window.HandleShortcut(Key.F3, shift) &&
                 !window.HandleShortcut(Key.F5, ModifierKeys.Alt),
