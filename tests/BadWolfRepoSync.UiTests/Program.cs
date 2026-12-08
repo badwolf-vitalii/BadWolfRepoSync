@@ -17,10 +17,22 @@ internal static class Program
     {
         // A separate process exercises the actual mutex and native Windows
         // message handoff, rather than a second window on the same thread.
-        if (args.Length == 2 && args[0] == "--single-instance-probe")
+        if (args.Length >= 2 && args[0] == "--single-instance-probe")
         {
             using var instance = new SingleInstance(args[1]);
             Environment.ExitCode = instance.StartOrActivate() ? 2 : 0;
+            return;
+        }
+
+        if (args.Length >= 1 && args[0] == "--startup-argument-probe")
+        {
+            var profile = new ProjectProfile
+            {
+                GitHubPath = Environment.GetEnvironmentVariable("BWRS_STARTUP_TEST_ROOT") ?? ""
+            };
+            var settings = new AppSettings { Profiles = new() { profile } };
+            Environment.ExitCode = StartupProfileSelector.FindMatch(settings, args.Skip(1).ToArray()) == profile.Id
+                ? 0 : 1;
             return;
         }
 
@@ -151,6 +163,7 @@ internal static class Program
             restored.Close();
             TestPullAndSync(root);
             TestLastActiveProfile(root);
+            TestStartupProfileSelection(root);
             TestFilteredSelection(root);
             TestKeyboardShortcuts(root);
             TestSingleInstanceActivation(root);
@@ -681,6 +694,116 @@ internal static class Program
         finally { window.Close(); }
     }
 
+    private static void TestStartupProfileSelection(string root)
+    {
+        var store = new LocalStore(Path.Combine(root, "startup-profile-store"));
+        string github = Path.Combine(root, "GitHub", "Sample Project");
+        string azure = Path.Combine(root, "Azure", "Sample Project");
+        var first = new ProjectProfile
+        {
+            Name = "First",
+            GitHubPath = Path.Combine(root, "first"),
+            AzurePath = Path.Combine(root, "first-azure")
+        };
+        var match = new ProjectProfile { Name = "Matched", GitHubPath = github, AzurePath = azure };
+        var nested = new ProjectProfile { Name = "Nested", GitHubPath = Path.Combine(github, "nested") };
+        var duplicate = new ProjectProfile { Name = "Duplicate", AzurePath = github };
+        var invalid = new ProjectProfile { Name = "Invalid", GitHubPath = "relative", AzurePath = "C:\\invalid\0" };
+        var settings = new AppSettings
+        {
+            Profiles = new() { first, match, nested, duplicate, invalid },
+            LastProfileId = first.Id
+        };
+        store.SaveSettings(settings);
+
+        Guid? Match(params string[] args) => StartupProfileSelector.FindMatch(settings, args);
+        Check(Match(github) == match.Id && Match(azure) == match.Id,
+            "Solution directory matches either configured repository root");
+        Check(Match(Path.Combine(github, "src") + "\\.") == match.Id &&
+            Match(Path.Combine(azure, "src", "Solution folder") + "\\") == match.Id,
+            "Solution directory inside src or a deeper folder matches its repository");
+        string solution = Path.Combine(azure, "src", "Solution folder");
+        Directory.CreateDirectory(solution);
+        Check(Match(solution + "\"") == match.Id &&
+            Match("\"" + solution + "\"") == match.Id &&
+            Match(solution.Split(' ')) == match.Id,
+            "Startup matching recovers escaped closing quotes and unquoted paths containing spaces");
+
+        // Exercise actual Windows process argument parsing, not just string
+        // arrays passed directly to the selector.
+        void CheckCommandLine(string argument, string message)
+        {
+            string executable = Environment.ProcessPath
+                ?? throw new InvalidOperationException("Test executable path unavailable.");
+            string prefix = string.Equals(Path.GetFileNameWithoutExtension(executable), "dotnet", StringComparison.OrdinalIgnoreCase)
+                ? "\"" + typeof(Program).Assembly.Location + "\" " : "";
+            var info = new ProcessStartInfo(executable)
+            {
+                UseShellExecute = false, CreateNoWindow = true,
+                Arguments = prefix + "--startup-argument-probe " + argument
+            };
+            info.Environment["BWRS_STARTUP_TEST_ROOT"] = azure;
+            using var process = Process.Start(info) ?? throw new InvalidOperationException("Could not start argument probe.");
+            try { Check(process.WaitForExit(15000) && process.ExitCode == 0, message); }
+            finally { if (!process.HasExited) process.Kill(entireProcessTree: true); }
+        }
+        CheckCommandLine("\"" + solution + "\\\"", "Actual command line with quoted trailing backslash matches the profile");
+        CheckCommandLine("\"" + solution + "\\.\"", "Actual command line with the recommended dot suffix matches the profile");
+        CheckCommandLine(solution, "Actual unquoted solution directory with spaces matches the profile");
+
+        Check(Match(github.ToUpperInvariant().Replace('\\', '/') + "/") == match.Id,
+            "Startup matching ignores case and normalizes directory separators");
+        Check(Match(Path.Combine(github, "nested", "src")) == nested.Id,
+            "Nearest matching repository root wins");
+        settings.LastProfileId = duplicate.Id;
+        Check(Match(github) == duplicate.Id && Match(Path.Combine(github, "nested", "src")) == nested.Id,
+            "Equal matches prefer the last active profile without overriding a more specific root");
+        settings.LastProfileId = first.Id;
+        Check(Match() == null && Match("") == null && Match(".") == null &&
+            Match("$(SolutionDir)") == null && Match("C:relative") == null &&
+            Match("C:\\invalid\0") == null && Match(github, "--unknown") == null &&
+            Match(github + "-other") == null && Match(Path.GetDirectoryName(github)!) == null,
+            "Missing, malformed, relative, extra and unrelated arguments do not select another profile");
+
+        void CheckStartup(string[]? args, ProjectProfile expected, string message)
+        {
+            var window = new MainWindow(store, startupArgs: args);
+            try
+            {
+                Check((Find<ComboBox>(window, "Profiles").SelectedItem as ProjectProfile)?.Id == expected.Id &&
+                    Find<TextBox>(window, "GitHubPath").Text == expected.GitHubPath &&
+                    Find<TextBox>(window, "AzurePath").Text == expected.AzurePath &&
+                    Find<DataGrid>(window, "Changes").ItemsSource == null &&
+                    !Find<Button>(window, "ApplyButton").IsEnabled, message);
+                Check(store.LoadSettings().LastProfileId == expected.Id,
+                    "Startup profile is remembered without starting synchronization");
+                if (args != null)
+                {
+                    string status = Find<TextBlock>(window, "Status").Text;
+                    Check(status.Contains($"Arguments ({args.Length}):") &&
+                        status.Contains("Working directory:") && status.Contains("Resolved:") &&
+                        args.All(arg => status.Contains(arg)),
+                        "Startup status exposes actual arguments, resolved path and working directory");
+                }
+            }
+            finally { window.Close(); }
+        }
+
+        CheckStartup(new[] { Path.Combine(azure, "src") + "\\." }, match,
+            "Fresh launch with an Azure solution selects the matching saved profile");
+        CheckStartup(new[] { solution + "\"" }, match,
+            "Fresh launch recovers a trailing quote from Windows argument parsing");
+        CheckStartup(solution.Split(' '), match,
+            "Fresh launch recovers an unquoted path containing spaces");
+        CheckStartup(Array.Empty<string>(), match,
+            "Missing startup arguments keep the last profile and show diagnostics");
+        CheckStartup(null, match, "Launch without arguments restores the remembered profile");
+        CheckStartup(new[] { github + "-other" }, match,
+            "Unmatched solution preserves the remembered profile");
+        CheckStartup(new[] { first.GitHubPath }, first,
+            "Fresh launch with a GitHub solution selects its saved profile");
+    }
+
     private static void TestSingleInstanceActivation(string root)
     {
         string instanceName = "BadWolfRepoSync.UiTests." + Guid.NewGuid().ToString("N");
@@ -693,12 +816,14 @@ internal static class Program
                 info.ArgumentList.Add(typeof(Program).Assembly.Location);
             info.ArgumentList.Add("--single-instance-probe");
             info.ArgumentList.Add(instanceName);
+            info.ArgumentList.Add(Path.Combine(root, "another solution", "src"));
             return Process.Start(info) ?? throw new InvalidOperationException("Could not start instance probe.");
         }
 
         var store = new LocalStore(Path.Combine(root, "single-instance-store"));
-        var profile = new ProjectProfile { Name = "Existing instance" };
-        store.SaveSettings(new AppSettings { Profiles = new() { profile }, LastProfileId = profile.Id });
+        var profile = new ProjectProfile { Name = "Existing instance", GitHubPath = Path.Combine(root, "original solution") };
+        var another = new ProjectProfile { Name = "Another solution", GitHubPath = Path.Combine(root, "another solution") };
+        store.SaveSettings(new AppSettings { Profiles = new() { profile, another }, LastProfileId = profile.Id });
 
         using (var primary = new SingleInstance(instanceName))
         {
@@ -761,6 +886,10 @@ internal static class Program
                     await RequestActivation();
                     Check(activations == 3 && window.IsVisible,
                         "Repeated launches activate the same primary process");
+                    Check((Find<ComboBox>(window, "Profiles").SelectedItem as ProjectProfile)?.Id == profile.Id &&
+                        store.LoadSettings().LastProfileId == profile.Id &&
+                        name.Text == "Unsaved profile edit",
+                        "Second launch with another matching solution argument preserves the active profile and unsaved edits");
                 });
             }
             finally { window.Close(); }

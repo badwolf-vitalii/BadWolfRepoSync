@@ -26,7 +26,9 @@ public partial class App : System.Windows.Application
         }
 
         base.OnStartup(e);
-        var window = new MainWindow();
+        // Only the primary instance reaches this point. A subsequent launch
+        // signals the existing window and exits without using its arguments.
+        var window = new MainWindow(e.Args);
         MainWindow = window;
         instance.RegisterWindow(window, window.ActivateExistingInstance);
         window.Show();

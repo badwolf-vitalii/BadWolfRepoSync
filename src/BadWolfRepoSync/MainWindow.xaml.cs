@@ -25,7 +25,10 @@ public partial class MainWindow : Window
 
     public MainWindow() : this(new LocalStore()) { }
 
-    internal MainWindow(LocalStore store, Action<ProcessStartInfo>? startGitExtensions = null)
+    internal MainWindow(string[] startupArgs) : this(new LocalStore(), startupArgs: startupArgs) { }
+
+    internal MainWindow(LocalStore store, Action<ProcessStartInfo>? startGitExtensions = null,
+        IReadOnlyList<string>? startupArgs = null)
     {
         this.store = store;
         this.startGitExtensions = startGitExtensions ?? GitExtensionsLauncher.Open;
@@ -38,9 +41,30 @@ public partial class MainWindow : Window
         Title = $"BadWolfRepoSync {VersionLabel.Text}";
         engine = new SyncEngine(store);
         UpdateThemeButton();
-        RefreshProfiles(settings.LastProfileId);
+        var matchedProfile = StartupProfileSelector.FindMatch(settings, startupArgs, out var solutionDirectory);
+        RefreshProfiles(matchedProfile ?? settings.LastProfileId);
+        if (matchedProfile.HasValue) RememberActiveProfile(matchedProfile.Value);
         RefreshRepositoryButtons();
+        if (startupArgs != null)
+            ShowStartupProfileResult(startupArgs, solutionDirectory, matchedProfile);
     }
+    private void ShowStartupProfileResult(IReadOnlyList<string> args, string? solutionDirectory, Guid? matchedProfile)
+    {
+        string selected = Profiles.SelectedItem is ProjectProfile profile ? profile.Name : "(none)";
+        string result = matchedProfile.HasValue
+            ? "Startup profile matched: " + selected
+            : args.Count == 0 ? "Startup: no solution directory argument received."
+            : solutionDirectory == null ? "Startup: invalid solution directory argument."
+            : "Startup: no matching profile; keeping " + selected + ".";
+        string arguments = args.Count == 0 ? "(none)"
+            : string.Join(" | ", args.Select((arg, index) => $"[{index + 1}] <{arg}>"));
+
+        // The existing status tooltip exposes the complete text even when the
+        // main window is too narrow. No persistent diagnostic log is needed.
+        Status.Text = $"{result} | Arguments ({args.Count}): {arguments} | " +
+            $"Resolved: {solutionDirectory ?? "(none)"} | Working directory: {Environment.CurrentDirectory}";
+    }
+
     private void RefreshProfiles(Guid? id)
     {
         loading = true;
