@@ -12,6 +12,21 @@ dotnet run --project src/BadWolfRepoSync/BadWolfRepoSync.csproj
 
 Only one instance runs per Windows session. Starting BadWolfRepoSync again restores and activates the existing window instead of opening a second copy, preserving the current profile, selections and synchronization state. If a modal dialog is open, it receives focus instead.
 
+### Launch from Visual Studio
+
+In Visual Studio, open **Tools → External Tools** and add (or edit) a tool with:
+
+- **Title:** `&RepoSync`
+- **Command:** the full path to `BadWolfRepoSync.exe`
+- **Arguments:** `"$(SolutionDir)\."`
+- **Initial directory:** `$(SolutionDir)`
+
+The quotes preserve paths with spaces, and the final `\.` avoids a trailing backslash escaping the closing quote. The title provides the **Alt+T, R** menu shortcut if no other tool uses that mnemonic.
+
+On a fresh launch, the optional absolute solution directory argument is compared with both saved repository roots (GitHub and Azure), ignoring case and trailing directory separators. A solution inside a repository's `src` or another subdirectory also matches. If several roots match, the nearest ancestor wins; equal matches prefer the last active profile, then saved order. The selected profile becomes the remembered active profile. With no valid match or no argument, the usual last-profile startup behavior is unchanged. If RepoSync is already running, subsequent arguments are ignored and only the existing window is activated. No scan or synchronization is started automatically.
+
+### Configure repositories
+
 Select the two **repository roots**, not their src folders. Name and save the profile. The last active saved profile is remembered when you select it and restored on the next launch, without needing to save the profile again. Select a direction, scan, review the differences, and apply. The branch names appear in the preview. Commit and push manually using your usual Git client.
 
 Use **Hide project settings** to maximize the changes table; click **Show project settings** to edit the profile again. While focused on a change row, **Space** toggles its checkbox (if the change is applicable) and **Enter** opens the same diff as a double-click. The theme button in the header switches between light and dark immediately and remembers your preference.

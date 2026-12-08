@@ -25,7 +25,10 @@ public partial class MainWindow : Window
 
     public MainWindow() : this(new LocalStore()) { }
 
-    internal MainWindow(LocalStore store, Action<ProcessStartInfo>? startGitExtensions = null)
+    internal MainWindow(string[] startupArgs) : this(new LocalStore(), startupArgs: startupArgs) { }
+
+    internal MainWindow(LocalStore store, Action<ProcessStartInfo>? startGitExtensions = null,
+        IReadOnlyList<string>? startupArgs = null)
     {
         this.store = store;
         this.startGitExtensions = startGitExtensions ?? GitExtensionsLauncher.Open;
@@ -38,7 +41,9 @@ public partial class MainWindow : Window
         Title = $"BadWolfRepoSync {VersionLabel.Text}";
         engine = new SyncEngine(store);
         UpdateThemeButton();
-        RefreshProfiles(settings.LastProfileId);
+        var matchedProfile = StartupProfileSelector.FindMatch(settings, startupArgs);
+        RefreshProfiles(matchedProfile ?? settings.LastProfileId);
+        if (matchedProfile.HasValue) RememberActiveProfile(matchedProfile.Value);
         RefreshRepositoryButtons();
     }
     private void RefreshProfiles(Guid? id)
