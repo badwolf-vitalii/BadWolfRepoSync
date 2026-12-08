@@ -13,8 +13,17 @@ namespace BadWolfRepoSync.UiTests;
 internal static class Program
 {
     [STAThread]
-    private static void Main()
+    private static void Main(string[] args)
     {
+        // A separate process exercises the actual mutex and native Windows
+        // message handoff, rather than a second window on the same thread.
+        if (args.Length == 2 && args[0] == "--single-instance-probe")
+        {
+            using var instance = new SingleInstance(args[1]);
+            Environment.ExitCode = instance.StartOrActivate() ? 2 : 0;
+            return;
+        }
+
         string root = Path.Combine(Path.GetTempPath(), "bwrs-ui-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         var app = new App();
@@ -144,6 +153,7 @@ internal static class Program
             TestLastActiveProfile(root);
             TestFilteredSelection(root);
             TestKeyboardShortcuts(root);
+            TestSingleInstanceActivation(root);
             Console.WriteLine("All WPF smoke checks passed.");
         }
         finally
@@ -669,6 +679,103 @@ internal static class Program
                 "Held Ctrl+N does not discard the active profile");
         }
         finally { window.Close(); }
+    }
+
+    private static void TestSingleInstanceActivation(string root)
+    {
+        string instanceName = "BadWolfRepoSync.UiTests." + Guid.NewGuid().ToString("N");
+        Process StartProbe()
+        {
+            string executable = Environment.ProcessPath
+                ?? throw new InvalidOperationException("Test executable path unavailable.");
+            var info = new ProcessStartInfo(executable) { UseShellExecute = false, CreateNoWindow = true };
+            if (string.Equals(Path.GetFileNameWithoutExtension(executable), "dotnet", StringComparison.OrdinalIgnoreCase))
+                info.ArgumentList.Add(typeof(Program).Assembly.Location);
+            info.ArgumentList.Add("--single-instance-probe");
+            info.ArgumentList.Add(instanceName);
+            return Process.Start(info) ?? throw new InvalidOperationException("Could not start instance probe.");
+        }
+
+        var store = new LocalStore(Path.Combine(root, "single-instance-store"));
+        var profile = new ProjectProfile { Name = "Existing instance" };
+        store.SaveSettings(new AppSettings { Profiles = new() { profile }, LastProfileId = profile.Id });
+
+        using (var primary = new SingleInstance(instanceName))
+        {
+            Check(primary.StartOrActivate(), "First process owns the session-local instance mutex");
+            var window = new MainWindow(store);
+            TaskCompletionSource<bool>? activated = null;
+            int activations = 0;
+            async Task RequestActivation(bool registerDuringStartup = false)
+            {
+                activated = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                using var process = StartProbe();
+                try
+                {
+                    if (registerDuringStartup)
+                    {
+                        // A second launch may arrive before the first window
+                        // exists. The primary should still receive its request.
+                        await Task.Delay(200);
+                        primary.RegisterWindow(window, () =>
+                        {
+                            activations++;
+                            window.ActivateExistingInstance();
+                            activated?.TrySetResult(true);
+                        });
+                        window.Show();
+                    }
+
+                    await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(15));
+                    Check(process.ExitCode == 0, "Second process signals the primary and exits without opening a new window");
+                    await activated.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                    await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                }
+                finally
+                {
+                    if (!process.HasExited) process.Kill(entireProcessTree: true);
+                }
+            }
+
+            try
+            {
+                Complete(async () =>
+                {
+                    await RequestActivation(registerDuringStartup: true);
+                    Check(activations == 1 && window.IsVisible, "Activation request is delivered even during primary startup");
+
+                    var name = Find<TextBox>(window, "ProfileName");
+                    name.Text = "Unsaved profile edit";
+                    window.WindowState = WindowState.Minimized;
+                    await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                    Check(window.WindowState == WindowState.Minimized, "Primary window is minimized before relaunch");
+                    await RequestActivation();
+                    Check(activations == 2 && window.WindowState != WindowState.Minimized && window.IsVisible,
+                        "Relaunch restores the existing minimized window");
+                    Check(name.Text == "Unsaved profile edit", "Relaunch preserves the existing window and its unsaved text");
+                    if (window.IsActive)
+                        Check(window.IsKeyboardFocusWithin, "Foreground primary has keyboard focus");
+                    else
+                        Console.WriteLine("INFO: Windows did not grant foreground activation in this test session.");
+
+                    await RequestActivation();
+                    Check(activations == 3 && window.IsVisible,
+                        "Repeated launches activate the same primary process");
+                });
+            }
+            finally { window.Close(); }
+        }
+
+        using var probe = StartProbe();
+        try
+        {
+            Check(probe.WaitForExit(15000) && probe.ExitCode == 2,
+                "A new process can acquire the mutex after the primary closes");
+        }
+        finally
+        {
+            if (!probe.HasExited) probe.Kill(entireProcessTree: true);
+        }
     }
 
     private static void Complete(Func<Task> action)

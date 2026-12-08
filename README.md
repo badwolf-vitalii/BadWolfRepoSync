@@ -10,6 +10,8 @@ Install .NET 8 SDK, Git for Windows (available on PATH), and optionally Beyond C
 dotnet run --project src/BadWolfRepoSync/BadWolfRepoSync.csproj
 ```
 
+Only one instance runs per Windows session. Starting BadWolfRepoSync again restores and activates the existing window instead of opening a second copy, preserving the current profile, selections and synchronization state. If a modal dialog is open, it receives focus instead.
+
 Select the two **repository roots**, not their src folders. Name and save the profile. The last active saved profile is remembered when you select it and restored on the next launch, without needing to save the profile again. Select a direction, scan, review the differences, and apply. The branch names appear in the preview. Commit and push manually using your usual Git client.
 
 Use **Hide project settings** to maximize the changes table; click **Show project settings** to edit the profile again. While focused on a change row, **Space** toggles its checkbox (if the change is applicable) and **Enter** opens the same diff as a double-click. The theme button in the header switches between light and dark immediately and remembers your preference.

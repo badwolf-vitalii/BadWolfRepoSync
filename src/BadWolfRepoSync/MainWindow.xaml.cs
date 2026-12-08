@@ -153,6 +153,12 @@ public partial class MainWindow : Window
 
     private void WindowContentRendered(object? sender, EventArgs e) => RestoreKeyboardFocus();
 
+    internal void ActivateExistingInstance()
+    {
+        SingleInstance.BringToForeground(this);
+        RestoreKeyboardFocus();
+    }
+
     private bool IsUsableFocusTarget(UIElement? element) =>
         element is { IsEnabled: true, IsVisible: true, Focusable: true } &&
         MainContent.IsAncestorOf(element);

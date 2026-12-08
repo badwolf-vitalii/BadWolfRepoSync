@@ -1,22 +1,40 @@
-using System.Threading;
+using System.ComponentModel;
+using System.Windows;
+
 namespace BadWolfRepoSync;
+
 public partial class App : System.Windows.Application
 {
-    private Mutex? mutex;
-    protected override void OnStartup(System.Windows.StartupEventArgs e)
+    private SingleInstance? instance;
+
+    protected override void OnStartup(StartupEventArgs e)
     {
-        mutex = new Mutex(true, @"Local\BadWolfRepoSync", out bool first);
-        if (!first)
+        try
         {
-            System.Windows.MessageBox.Show("BadWolfRepoSync is already running.");
+            instance = new SingleInstance("BadWolfRepoSync");
+            if (!instance.StartOrActivate())
+            {
+                Shutdown();
+                return;
+            }
+        }
+        catch (Exception ex) when (ex is TimeoutException or Win32Exception or UnauthorizedAccessException)
+        {
+            MessageBox.Show(ex.Message, "BadWolfRepoSync", MessageBoxButton.OK, MessageBoxImage.Warning);
             Shutdown();
             return;
         }
+
         base.OnStartup(e);
+        var window = new MainWindow();
+        MainWindow = window;
+        instance.RegisterWindow(window, window.ActivateExistingInstance);
+        window.Show();
     }
-    protected override void OnExit(System.Windows.ExitEventArgs e)
+
+    protected override void OnExit(ExitEventArgs e)
     {
-        mutex?.Dispose();
+        instance?.Dispose();
         base.OnExit(e);
     }
 }
