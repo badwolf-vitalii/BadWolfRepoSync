@@ -5,12 +5,12 @@ namespace BadWolfRepoSync;
 
 internal static class StartupProfileSelector
 {
-    internal static Guid? FindMatch(AppSettings settings, IReadOnlyList<string>? args)
+    internal static Guid? FindMatch(AppSettings settings, IReadOnlyList<string>? args) =>
+        FindMatch(settings, args, out _);
+
+    internal static Guid? FindMatch(AppSettings settings, IReadOnlyList<string>? args, out string? solution)
     {
-        // The optional positional argument is the absolute solution directory.
-        // Never use the current directory implicitly or interpret extra flags.
-        if (args == null || args.Count != 1) return null;
-        string? solution = NormalizeAbsolutePath(args[0]);
+        solution = ReadSolutionDirectory(args);
         if (solution == null) return null;
 
         Guid? best = null;
@@ -37,6 +37,33 @@ internal static class StartupProfileSelector
         }
 
         return best;
+    }
+
+    private static string? ReadSolutionDirectory(IReadOnlyList<string>? args)
+    {
+        // Never select a profile implicitly from the working directory.
+        if (args == null || args.Count == 0) return null;
+        if (args.Count > 1)
+        {
+            // Recover an unquoted solution path containing spaces, but only
+            // if the reconstructed directory really exists. Reject extra flags.
+            if (args.Skip(1).Any(arg => arg.StartsWith("-", StringComparison.Ordinal)))
+                return null;
+            string? joined = NormalizeAbsolutePath(string.Join(" ", args));
+            return joined != null && Directory.Exists(joined) ? joined : null;
+        }
+
+        string path = args[0].Trim();
+        if (path.Length >= 2 && path[0] == '"' && path[^1] == '"')
+            path = path[1..^1];
+        else if (path.EndsWith('"'))
+        {
+            // Windows parses a backslash immediately before a closing quote
+            // as a literal quote. This commonly happens with "$(SolutionDir)".
+            path = path[..^1] + Path.DirectorySeparatorChar;
+        }
+
+        return NormalizeAbsolutePath(path);
     }
 
     private static string? NormalizeAbsolutePath(string? path)

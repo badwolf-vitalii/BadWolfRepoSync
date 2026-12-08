@@ -24,6 +24,18 @@ internal static class Program
             return;
         }
 
+        if (args.Length >= 1 && args[0] == "--startup-argument-probe")
+        {
+            var profile = new ProjectProfile
+            {
+                GitHubPath = Environment.GetEnvironmentVariable("BWRS_STARTUP_TEST_ROOT") ?? ""
+            };
+            var settings = new AppSettings { Profiles = new() { profile } };
+            Environment.ExitCode = StartupProfileSelector.FindMatch(settings, args.Skip(1).ToArray()) == profile.Id
+                ? 0 : 1;
+            return;
+        }
+
         string root = Path.Combine(Path.GetTempPath(), "bwrs-ui-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         var app = new App();
@@ -710,6 +722,35 @@ internal static class Program
         Check(Match(Path.Combine(github, "src") + "\\.") == match.Id &&
             Match(Path.Combine(azure, "src", "Solution folder") + "\\") == match.Id,
             "Solution directory inside src or a deeper folder matches its repository");
+        string solution = Path.Combine(azure, "src", "Solution folder");
+        Directory.CreateDirectory(solution);
+        Check(Match(solution + "\"") == match.Id &&
+            Match("\"" + solution + "\"") == match.Id &&
+            Match(solution.Split(' ')) == match.Id,
+            "Startup matching recovers escaped closing quotes and unquoted paths containing spaces");
+
+        // Exercise actual Windows process argument parsing, not just string
+        // arrays passed directly to the selector.
+        void CheckCommandLine(string argument, string message)
+        {
+            string executable = Environment.ProcessPath
+                ?? throw new InvalidOperationException("Test executable path unavailable.");
+            string prefix = string.Equals(Path.GetFileNameWithoutExtension(executable), "dotnet", StringComparison.OrdinalIgnoreCase)
+                ? "\"" + typeof(Program).Assembly.Location + "\" " : "";
+            var info = new ProcessStartInfo(executable)
+            {
+                UseShellExecute = false, CreateNoWindow = true,
+                Arguments = prefix + "--startup-argument-probe " + argument
+            };
+            info.Environment["BWRS_STARTUP_TEST_ROOT"] = azure;
+            using var process = Process.Start(info) ?? throw new InvalidOperationException("Could not start argument probe.");
+            try { Check(process.WaitForExit(15000) && process.ExitCode == 0, message); }
+            finally { if (!process.HasExited) process.Kill(entireProcessTree: true); }
+        }
+        CheckCommandLine("\"" + solution + "\\\"", "Actual command line with quoted trailing backslash matches the profile");
+        CheckCommandLine("\"" + solution + "\\.\"", "Actual command line with the recommended dot suffix matches the profile");
+        CheckCommandLine(solution, "Actual unquoted solution directory with spaces matches the profile");
+
         Check(Match(github.ToUpperInvariant().Replace('\\', '/') + "/") == match.Id,
             "Startup matching ignores case and normalizes directory separators");
         Check(Match(Path.Combine(github, "nested", "src")) == nested.Id,
@@ -736,12 +777,26 @@ internal static class Program
                     !Find<Button>(window, "ApplyButton").IsEnabled, message);
                 Check(store.LoadSettings().LastProfileId == expected.Id,
                     "Startup profile is remembered without starting synchronization");
+                if (args != null)
+                {
+                    string status = Find<TextBlock>(window, "Status").Text;
+                    Check(status.Contains($"Arguments ({args.Length}):") &&
+                        status.Contains("Working directory:") && status.Contains("Resolved:") &&
+                        args.All(arg => status.Contains(arg)),
+                        "Startup status exposes actual arguments, resolved path and working directory");
+                }
             }
             finally { window.Close(); }
         }
 
         CheckStartup(new[] { Path.Combine(azure, "src") + "\\." }, match,
             "Fresh launch with an Azure solution selects the matching saved profile");
+        CheckStartup(new[] { solution + "\"" }, match,
+            "Fresh launch recovers a trailing quote from Windows argument parsing");
+        CheckStartup(solution.Split(' '), match,
+            "Fresh launch recovers an unquoted path containing spaces");
+        CheckStartup(Array.Empty<string>(), match,
+            "Missing startup arguments keep the last profile and show diagnostics");
         CheckStartup(null, match, "Launch without arguments restores the remembered profile");
         CheckStartup(new[] { github + "-other" }, match,
             "Unmatched solution preserves the remembered profile");
