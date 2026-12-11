@@ -250,8 +250,7 @@
                     </Grid>
                     <DataGrid x:Name="Changes" Grid.Row="2" AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False"
                               SelectionMode="Single" SelectionUnit="FullRow" IsReadOnly="False" HeadersVisibility="Column"
-                              MouseDoubleClick="GridDoubleClick" PreviewKeyDown="ChangesPreviewKeyDown" SelectionChanged="ChangesSelectionChanged"
-                              LoadingRow="ChangesLoadingRow">
+                              MouseDoubleClick="GridDoubleClick" PreviewKeyDown="ChangesPreviewKeyDown" SelectionChanged="ChangesSelectionChanged">
                         <DataGrid.RowStyle>
                             <Style TargetType="DataGridRow" BasedOn="{StaticResource {x:Type DataGridRow}}">
                                 <Setter Property="ToolTip" Value="{Binding Details}"/>
@@ -277,7 +276,7 @@
                             </DataGridTemplateColumn>
                             <DataGridTextColumn Header="Action" Binding="{Binding Action}" Width="96" IsReadOnly="True" ElementStyle="{StaticResource GridTextStyle}"/>
                             <DataGridTextColumn Header="Relative path (src)" Binding="{Binding RelativePath}" Width="1.5*" MinWidth="160" IsReadOnly="True" ElementStyle="{StaticResource GridTextStyle}"/>
-                            <DataGridTextColumn Header="Reason" Binding="{Binding DisplayReason}" SortMemberPath="Reason" Width="*" MinWidth="180" IsReadOnly="True">
+                            <DataGridTextColumn Header="Reason" Binding="{Binding Reason}" Width="*" MinWidth="180" IsReadOnly="True">
                                 <DataGridTextColumn.ElementStyle>
                                     <Style TargetType="TextBlock" BasedOn="{StaticResource GridTextStyle}">
                                         <Setter Property="ToolTip" Value="{Binding Details}"/>

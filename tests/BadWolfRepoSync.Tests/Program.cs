@@ -60,15 +60,17 @@ try
     var mirror = await engine.ScanAsync(profile, SyncDirection.AzureToGitHub);
     Check(mirror.Rows.All(r => r.IsSelected), "Mirror selects differences");
     Check(mirror.Rows.Count > 1, "Mirror fixture has multiple differences");
+    Check(mirror.Rows.Single(r => r.RelativePath == "new.cs") is { Action: "Delete", CanApply: true, IsSelected: true },
+        "Azure to GitHub refresh retains authoritative deletion");
     await Throws(() => engine.ApplyAsync(profile, mirror, mirror.Rows.Take(1).ToArray()), "Engine refuses partial mirror");
     Check(Read(github, "src/shared.cs") == "updated" && Read(github, "src/new.cs") == "new", "Rejected partial mirror preserves GitHub");
     await engine.ApplyAsync(profile, mirror, mirror.Rows);
     var final = await engine.ScanAsync(profile, SyncDirection.AzureToGitHub);
-    Check(final.Rows.Count == 0, "Mirror matches");
+    Check(final.Rows.Count == 0 && !File.Exists(Path.Combine(github, "src", "new.cs")), "Mirror matches and removes obsolete files");
     Check(Read(github, "README.md") == github && Read(github, "src/bin/generated.dll") == "ignored", "Outside scope preserved");
     await Throws(() => engine.ScanAsync(new ProjectProfile { GitHubPath = github, AzurePath = github }, SyncDirection.GitHubToAzure), "Same root refused");
     await TestPullAsync(root);
-    await TestForceSyncAsync(root);
+    await TestDestinationChangesAsync(root);
     Console.WriteLine("All integration checks passed.");
 }
 finally
@@ -117,10 +119,10 @@ static string Git(string root, params string[] args)
     return output.TrimEnd('\r', '\n');
 }
 
-static async Task TestForceSyncAsync(string root)
+static async Task TestDestinationChangesAsync(string root)
 {
-    string github = Path.Combine(root, "force-github");
-    string azure = Path.Combine(root, "force-azure");
+    string github = Path.Combine(root, "review-github");
+    string azure = Path.Combine(root, "review-azure");
     byte[] originalImage = { 0x89, 0x50, 0x4e, 0x47, 0, 0xff, 1, 2 };
     byte[] localImage = { 0x89, 0x50, 0x4e, 0x47, 0xff, 0, 3, 4 };
     foreach (string repo in new[] { github, azure })
@@ -132,17 +134,19 @@ static async Task TestForceSyncAsync(string root)
         Git(repo, "config", "core.autocrlf", "false");
         Write(repo, "src/restore.cs", "original text");
         Write(repo, "src/replace.cs", "source text");
+        Write(repo, "src/delete.cs", "delete from source");
+        Write(repo, "src/delete-conflict.cs", "common content");
         File.WriteAllBytes(Path.Combine(repo, "src", "restore.png"), originalImage);
         File.WriteAllBytes(Path.Combine(repo, "src", "replace.png"), originalImage);
         Write(repo, ".gitignore", repo == azure ? "blocked.txt\n" : "");
         Git(repo, "add", ".");
         Git(repo, "commit", "-m", "initial");
     }
-    var store = new LocalStore(Path.Combine(root, "force-store"));
+    var store = new LocalStore(Path.Combine(root, "review-store"));
     var profile = new ProjectProfile { GitHubPath = github, AzurePath = azure };
     var engine = new SyncEngine(store);
     var initial = await engine.ScanAsync(profile, SyncDirection.GitHubToAzure);
-    Check(initial.Rows.Count == 0 && initial.EqualCount == 4, "Force sync fixture establishes common baselines");
+    Check(initial.Rows.Count == 0 && initial.EqualCount == 6, "Destination-change fixture establishes common baselines");
     var originalBaseline = store.LoadBaseline(initial.Pair.Key);
 
     string restoreText = Path.Combine(azure, "src", "restore.cs");
@@ -153,6 +157,9 @@ static async Task TestForceSyncAsync(string root)
     File.Delete(restoreImage);
     File.WriteAllText(replaceText, "local edits");
     File.WriteAllBytes(replaceImage, localImage);
+    File.Delete(Path.Combine(github, "src", "delete.cs"));
+    File.Delete(Path.Combine(github, "src", "delete-conflict.cs"));
+    Write(azure, "src/delete-conflict.cs", "local conflicting edit");
     Write(azure, "src/local-only.cs", "preserve");
     Write(github, "src/blocked.txt", "source");
     Write(azure, "src/blocked.txt", "ignored destination");
@@ -160,89 +167,110 @@ static async Task TestForceSyncAsync(string root)
     Task<ScanPlan> Scan() => engine.ScanAsync(profile, SyncDirection.GitHubToAzure);
     var plan = await Scan();
     ChangeRow Get(string path) => plan.Rows.Single(r => r.RelativePath == path);
-    var eligible = plan.Rows.Where(r => r.CanForceSync).ToArray();
-    Check(eligible.Length == 4 && eligible.All(r => r.Kind == ChangeKind.Preserved &&
-        !r.CanApply && !r.Recommended && !r.IsSelected && r.Action == "None"),
-        "Protected text and binary rows remain non-applicable by default");
+    var eligible = plan.Rows.Where(r => r.CanApply).ToArray();
+    var preserved = eligible.Where(r => r.Kind == ChangeKind.Preserved).ToArray();
+    Check(eligible.Length == 6 && preserved.Length == 4 &&
+        preserved.All(r => r.CanApply && !r.Recommended && !r.IsSelected),
+        "Destination-only edits and deletions with a source are manually applicable, never recommended");
+    Check(Get("restore.cs").Action == "Add" && Get("restore.png").Action == "Add" &&
+        Get("replace.cs").Action == "Replace" && Get("replace.png").Action == "Replace",
+        "Preserved text and binary rows expose normal Add and Replace actions");
     Check(Get("restore.cs").Reason.Contains("Deleted only") &&
         Get("restore.cs").Details.Contains("Destination (Git-visible): Absent") &&
         Get("replace.cs").Reason.Contains("Modified only") &&
         Get("local-only.cs").Reason.Contains("no common baseline"),
         "Preserved reasons distinguish destination deletion, modification and destination-only files");
+    Check(Get("delete.cs") is { Kind: ChangeKind.Deleted, Action: "Delete", CanApply: true, Recommended: false, IsSelected: false } &&
+        Get("delete-conflict.cs") is { Kind: ChangeKind.Conflict, Action: "Delete", CanApply: true, Recommended: false, IsSelected: false },
+        "Known source deletions remain manually applicable including destination-edit conflicts");
 
     foreach (var row in plan.Rows) row.IsSelected = true;
-    Check(plan.Rows.All(r => !r.IsSelected), "Bulk selection cannot enable force sync");
-    await Throws(() => engine.ApplyAsync(profile, plan, new[] { Get("restore.cs") }),
-        "Apply refuses a protected file without explicit authorization");
+    Check(plan.Rows.Count(r => r.IsSelected) == 6, "Ordinary bulk selection includes all applicable files");
     foreach (var row in new[] { Get("local-only.cs"), Get("blocked.txt") })
     {
-        Check(!row.CanForceSync && !row.CanApply, "No force override for " + row.RelativePath);
-        await Throws(() => { row.SetForceSync(true); return Task.CompletedTask; },
-            "Explicit override is refused for " + row.RelativePath);
+        Check(!row.CanApply && !row.IsSelected && row.Action == "None",
+            "Destination-only and blocked file remain protected: " + row.RelativePath);
+        await Throws(() => engine.ApplyAsync(profile, plan, new[] { row }), "Apply refuses protected file: " + row.RelativePath);
     }
-    Check(!File.Exists(restoreText) && File.ReadAllText(replaceText) == "local edits",
-        "No implicit restoration or overwrite");
-
-    foreach (var row in eligible) row.SetForceSync(true);
-    Check(eligible.All(r => r.IsForceSyncEnabled && r.CanApply && r.IsSelected && !r.Recommended) &&
-        Get("restore.cs").Action == "Add" && Get("restore.png").Action == "Add" &&
-        Get("replace.cs").Action == "Replace" && Get("replace.png").Action == "Replace",
-        "Explicit authorization selects restoration and replacement actions");
-    Get("restore.cs").SetForceSync(false);
-    Check(!Get("restore.cs").CanApply && !Get("restore.cs").IsSelected && Get("restore.cs").Action == "None",
-        "Revoking force sync restores protection");
-    Get("restore.cs").SetForceSync(true);
-    await Throws(() => { Get("replace.cs").SetMergeResult("fake", Get("replace.cs").SourceHash!); return Task.CompletedTask; },
-        "Force sync cannot substitute an arbitrary merge result");
+    Check(!File.Exists(restoreText) && File.ReadAllText(replaceText) == "local edits" &&
+        File.Exists(Path.Combine(azure, "src", "delete.cs")),
+        "Scan and selection make no implicit writes or deletions");
+    Get("restore.cs").IsSelected = false;
+    Check(Get("restore.cs").CanApply && !Get("restore.cs").IsSelected,
+        "Ordinary deselection does not change applicability");
+    Get("restore.cs").IsSelected = true;
 
     Write(azure, "src/replace.cs", "changed after preview");
-    await Throws(() => engine.ApplyAsync(profile, plan, eligible), "Forced apply refuses stale destination");
+    await Throws(() => engine.ApplyAsync(profile, plan, eligible), "Apply refuses stale destination");
     Check(!File.Exists(restoreText) && Read(azure, "src/replace.cs") == "changed after preview",
-        "Stale force selection makes no writes");
+        "Stale selection makes no writes");
     Write(azure, "src/replace.cs", "local edits");
     Write(github, "src/replace.cs", "new source edit");
-    await Throws(() => engine.ApplyAsync(profile, plan, eligible), "Forced apply refuses stale source");
+    await Throws(() => engine.ApplyAsync(profile, plan, eligible), "Apply refuses stale source");
     Write(github, "src/replace.cs", "source text");
 
     var transaction = await engine.ApplyAsync(profile, plan, eligible);
-    Check(transaction.Status == "Applied" && transaction.Items.Count == 4 &&
-        transaction.Items.All(item => item.ForcedFromSource), "Force sync uses ordinary recorded transaction");
+    Check(transaction.Status == "Applied" && transaction.Items.Count == 6 &&
+        transaction.Items.Count(item => item.AfterHash == null) == 2, "Ordinary transaction contains restorations, replacements and both deletions");
     Check(File.ReadAllText(restoreText) == "original text" &&
         File.ReadAllText(replaceText) == "source text" &&
         File.ReadAllBytes(restoreImage).SequenceEqual(originalImage) &&
-        File.ReadAllBytes(replaceImage).SequenceEqual(originalImage),
-        "Force sync restores and replaces text and binary files");
+        File.ReadAllBytes(replaceImage).SequenceEqual(originalImage) &&
+        !File.Exists(Path.Combine(azure, "src", "delete.cs")) &&
+        !File.Exists(Path.Combine(azure, "src", "delete-conflict.cs")),
+        "Apply restores and replaces text and binary files and propagates selected source deletions");
     string backup = store.TransactionPath(transaction.Id);
     Check(File.ReadAllText(Path.Combine(backup, "before", "replace.cs")) == "local edits" &&
         File.ReadAllBytes(Path.Combine(backup, "before", "replace.png")).SequenceEqual(localImage) &&
         !File.Exists(Path.Combine(backup, "before", "restore.cs")) &&
-        store.LoadTransaction(transaction.Id).Items.All(item => item.ForcedFromSource),
-        "Backup and manifest record original contents and forced actions");
+        File.ReadAllText(Path.Combine(backup, "before", "delete.cs")) == "delete from source" &&
+        File.ReadAllText(Path.Combine(backup, "before", "delete-conflict.cs")) == "local conflicting edit" &&
+        store.LoadTransaction(transaction.Id).Items.Count == 6,
+        "Backup and manifest record replaced and deleted contents");
     var updatedBaseline = store.LoadBaseline(plan.Pair.Key);
-    Check(eligible.All(r => updatedBaseline.GetValueOrDefault(r.RelativePath) == r.SourceHash),
-        "Force sync updates common baseline to the source version");
+    Check(eligible.Where(r => r.SourceHash != null).All(r => updatedBaseline.GetValueOrDefault(r.RelativePath) == r.SourceHash) &&
+        !updatedBaseline.ContainsKey("delete.cs") && !updatedBaseline.ContainsKey("delete-conflict.cs"),
+        "Apply updates shared baselines and removes deleted entries");
     var after = await Scan();
     Check(after.EqualCount == 4 && after.Rows.Count == 2 &&
-        after.Rows.All(r => !r.IsForceSyncEnabled) &&
+        after.Rows.All(r => !r.CanApply) &&
         Read(azure, "src/local-only.cs") == "preserve" && Read(azure, "src/blocked.txt") == "ignored destination",
-        "Rescan shows forced files identical and leaves destination-only and blocked files intact");
+        "Rescan shows transferred files identical and leaves destination-only and blocked files intact");
 
     await engine.UndoLastAsync(profile);
     Check(!File.Exists(restoreText) && !File.Exists(restoreImage) &&
         File.ReadAllText(replaceText) == "local edits" && File.ReadAllBytes(replaceImage).SequenceEqual(localImage) &&
+        Read(azure, "src/delete.cs") == "delete from source" &&
+        Read(azure, "src/delete-conflict.cs") == "local conflicting edit" &&
         originalBaseline.OrderBy(x => x.Key).SequenceEqual(store.LoadBaseline(plan.Pair.Key).OrderBy(x => x.Key)),
-        "Undo restores destination deletions, edits and previous baseline");
+        "Undo restores destination deletions, edits, propagated source deletions and previous baseline");
 
     plan = await Scan();
-    eligible = plan.Rows.Where(r => r.CanForceSync).ToArray();
-    Check(eligible.All(r => !r.IsForceSyncEnabled && !r.IsSelected),
-        "Rescan discards all force authorizations");
-    foreach (var row in eligible) row.SetForceSync(true);
+    eligible = plan.Rows.Where(r => r.CanApply).ToArray();
+    Check(eligible.Length == 6 && eligible.All(r => !r.IsSelected),
+        "Rescan preserves manual applicability without automatically selecting changes");
+
+    // An Azure-only modification has a common base and both sides present.
+    // Accept a genuine merged snapshot through the standard merge result API.
+    var mergeRow = Get("replace.cs");
+    string merged = Path.Combine(root, "review-merged.cs");
+    File.WriteAllText(merged, "merged text");
+    mergeRow.SetMergeResult(merged, SafeFiles.Hash(merged));
+    Check(mergeRow.IsSelected && mergeRow.Action == "Merge result", "Preserved modification supports ordinary three-way merge results");
+    var mergeTransaction = await engine.ApplyAsync(profile, plan, new[] { mergeRow });
+    Check(mergeTransaction.Status == "Applied" && Read(azure, "src/replace.cs") == "merged text" &&
+        store.LoadBaseline(plan.Pair.Key)["replace.cs"] == originalBaseline["replace.cs"],
+        "Apply uses the accepted merge result without claiming a false shared baseline");
+    await engine.UndoLastAsync(profile);
+    Check(Read(azure, "src/replace.cs") == "local edits", "Undo restores pre-merge destination");
+    plan = await Scan();
+    eligible = plan.Rows.Where(r => r.CanApply).ToArray();
+    foreach (var row in eligible) row.IsSelected = true;
 
     if (OperatingSystem.IsWindows())
     {
         // Allow reads for hashing/backups but deny replacement of the second
-        // destination. The first forced restoration must roll back.
+        // destination. The first restoration must roll back.
         using (var lockedFile = new FileStream(replaceText, FileMode.Open, FileAccess.Read, FileShare.Read))
         {
             await Throws(() => engine.ApplyAsync(profile, plan,
@@ -251,7 +279,7 @@ static async Task TestForceSyncAsync(string root)
         Check(!File.Exists(restoreText) && File.ReadAllText(replaceText) == "local edits" &&
             store.History().First().Status == "RolledBack" &&
             originalBaseline.OrderBy(x => x.Key).SequenceEqual(store.LoadBaseline(plan.Pair.Key).OrderBy(x => x.Key)),
-            "Failed force transaction rolls back earlier writes and baseline");
+            "Failed transaction rolls back earlier writes and baseline");
     }
 
     var interrupted = await engine.ApplyAsync(profile, plan, eligible);
@@ -262,8 +290,10 @@ static async Task TestForceSyncAsync(string root)
     var recovered = await engine.UndoLastAsync(profile);
     Check(recovered.Id == interrupted.Id && recovered.Status == "Undone" &&
         !File.Exists(restoreText) && !File.Exists(restoreImage) &&
-        File.ReadAllText(replaceText) == "local edits" && File.ReadAllBytes(replaceImage).SequenceEqual(localImage),
-        "Recover last handles partially restored forced transactions");
+        File.ReadAllText(replaceText) == "local edits" && File.ReadAllBytes(replaceImage).SequenceEqual(localImage) &&
+        Read(azure, "src/delete.cs") == "delete from source" &&
+        Read(azure, "src/delete-conflict.cs") == "local conflicting edit",
+        "Recover last handles partially restored transactions including deletions");
 }
 
 static async Task TestPullAsync(string root)

@@ -165,7 +165,7 @@ internal static class Program
             TestLastActiveProfile(root);
             TestStartupProfileSelection(root);
             TestFilteredSelection(root);
-            TestForceSyncSelection(root);
+            TestDestinationChangeSelection(root);
             TestKeyboardShortcuts(root);
             TestSingleInstanceActivation(root);
             Console.WriteLine("All WPF smoke checks passed.");
@@ -572,10 +572,10 @@ internal static class Program
         finally { window.Close(); }
     }
 
-    private static void TestForceSyncSelection(string root)
+    private static void TestDestinationChangeSelection(string root)
     {
-        string github = Path.Combine(root, "force ui github");
-        string azure = Path.Combine(root, "force ui azure");
+        string github = Path.Combine(root, "review ui github");
+        string azure = Path.Combine(root, "review ui azure");
         foreach (string repo in new[] { github, azure })
         {
             Directory.CreateDirectory(Path.Combine(repo, "src"));
@@ -585,11 +585,12 @@ internal static class Program
             Git(repo, "config", "core.autocrlf", "false");
             File.WriteAllText(Path.Combine(repo, "src", "restore.cs"), "source");
             File.WriteAllText(Path.Combine(repo, "src", "replace.cs"), "source");
+            File.WriteAllText(Path.Combine(repo, "src", "delete.cs"), "delete");
             Git(repo, "add", ".");
             Git(repo, "commit", "-m", "initial");
         }
-        var store = new LocalStore(Path.Combine(root, "force-ui-store"));
-        var profile = new ProjectProfile { Name = "Force UI fixture", GitHubPath = github, AzurePath = azure };
+        var store = new LocalStore(Path.Combine(root, "review-ui-store"));
+        var profile = new ProjectProfile { Name = "Destination review UI fixture", GitHubPath = github, AzurePath = azure };
         store.SaveSettings(new AppSettings { Profiles = new() { profile }, LastProfileId = profile.Id });
         var window = new MainWindow(store);
         var table = Find<DataGrid>(window, "Changes");
@@ -605,66 +606,87 @@ internal static class Program
             Scan();
             File.Delete(Path.Combine(azure, "src", "restore.cs"));
             File.WriteAllText(Path.Combine(azure, "src", "replace.cs"), "local edit");
+            File.Delete(Path.Combine(github, "src", "delete.cs"));
             File.WriteAllText(Path.Combine(azure, "src", "local-only.cs"), "keep");
             Scan();
             var restore = Get("restore.cs");
             var replace = Get("replace.cs");
             var localOnly = Get("local-only.cs");
+            var delete = Get("delete.cs");
             Click("SelectSafeButton");
-            Click("SelectAllButton");
-            Check(!apply.IsEnabled && !restore.IsSelected && !replace.IsSelected,
-                "UI bulk selection leaves protected rows unavailable");
+            Check(!apply.IsEnabled && !restore.IsSelected && !replace.IsSelected && !delete.IsSelected,
+                "Select safe leaves destination-only changes and source deletions unchecked");
+            Check(restore.CanApply && restore.Action == "Add" && replace.CanApply && replace.Action == "Replace" &&
+                delete.CanApply && delete.Action == "Delete" && !localOnly.CanApply,
+                "Ordinary preview distinguishes Add, Replace, Delete and protected rows");
 
-            MenuItem ForceMenu(ChangeRow row)
+            // Check the actual bound checkbox, not a special override command.
+            CheckBox? FindCheckBox(DependencyObject parent)
             {
-                table.ScrollIntoView(row);
-                window.UpdateLayout();
-                var container = table.ItemContainerGenerator.ContainerFromItem(row) as DataGridRow
-                    ?? throw new InvalidOperationException("Row container unavailable");
-                var menu = container.ContextMenu ?? throw new InvalidOperationException("Missing row context menu");
-                menu.PlacementTarget = container;
-                Complete(async () => { await Dispatcher.Yield(DispatcherPriority.ApplicationIdle); });
-                var item = (MenuItem)menu.Items[0];
-                Check(ReferenceEquals(item.DataContext, row), "Context menu targets " + row.RelativePath);
-                return item;
+                if (parent is CheckBox checkbox) return checkbox;
+                for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+                    if (FindCheckBox(VisualTreeHelper.GetChild(parent, i)) is CheckBox child) return child;
+                return null;
             }
-
-            table.SelectedItem = localOnly;
-            var restoreMenu = ForceMenu(restore);
-            Check(restoreMenu.IsEnabled && !restoreMenu.IsChecked, "Force sync context menu is available for a restorable row");
-            restoreMenu.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-            Check(restore.IsSelected && restore.IsForceSyncEnabled && restore.Action == "Add" &&
-                !localOnly.IsForceSyncEnabled && restoreMenu.IsChecked && apply.IsEnabled,
-                "Context menu authorizes the clicked row rather than the previous selection");
-            restoreMenu.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-            Check(!restore.CanApply && !restore.IsSelected && !apply.IsEnabled, "Context menu revokes force authorization");
-            restoreMenu.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-
-            Check(!ForceMenu(localOnly).IsEnabled, "Destination-only row has no force action");
-            ForceMenu(replace).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            table.ScrollIntoView(restore);
+            window.UpdateLayout();
+            var container = table.ItemContainerGenerator.ContainerFromItem(restore) as DataGridRow
+                ?? throw new InvalidOperationException("Row container unavailable");
+            var check = FindCheckBox(container) ?? throw new InvalidOperationException("Apply checkbox unavailable");
+            Check(check.IsEnabled && check.IsChecked == false, "Restoration checkbox is immediately available");
+            check.IsChecked = true;
+            Check(restore.IsSelected && apply.IsEnabled, "Ordinary checkbox selects a preserved row");
+            Click("DeselectAllButton");
+            Check(!restore.IsSelected && restore.CanApply && !apply.IsEnabled, "Deselect all clears selection, not availability");
+            Click("SelectAllButton");
+            Check(restore.IsSelected && replace.IsSelected && delete.IsSelected && !localOnly.IsSelected &&
+                Find<TextBlock>(window, "SelectionSummary").Text == "3 / 3 selected",
+                "Select all applicable includes restored, replaced and deleted files");
+            Check(window.HandleShortcut(Key.Multiply, ModifierKeys.None) &&
+                !restore.IsSelected && !replace.IsSelected && !delete.IsSelected,
+                "Asterisk deselects ordinary applicable files");
+            Check(window.HandleShortcut(Key.Multiply, ModifierKeys.None) &&
+                restore.IsSelected && replace.IsSelected && delete.IsSelected && !localOnly.IsSelected,
+                "Asterisk selects applicable preserved and deleted files");
+            table.SelectedItem = restore;
+            Check(!Find<Button>(window, "MergeButton").IsEnabled, "Missing destination cannot be merged");
             table.SelectedItem = replace;
-            Check(replace.IsSelected && replace.Action == "Replace" &&
-                !Find<Button>(window, "MergeButton").IsEnabled, "Forced replacement cannot be merged");
-            Check(Find<TextBlock>(window, "SelectionSummary").Text.Contains("2 forced"),
-                "Selection summary shows explicitly forced files");
+            Check(Find<Button>(window, "MergeButton").IsEnabled, "Preserved destination modification supports three-way merge");
+            table.SelectedItem = delete;
+            Check(!Find<Button>(window, "MergeButton").IsEnabled, "Source deletion cannot be merged");
 
             filter.Text = "restore";
             string? confirmation = null;
             Complete(() => window.ApplySelectedAsync(message => { confirmation = message; return false; }));
             Check(confirmation != null && confirmation.Contains("GitHubToAzure") &&
-                confirmation.Contains("FORCE SYNC FROM SOURCE") && confirmation.Contains("Restore (Add): restore.cs") &&
-                !confirmation.Contains("replace.cs") &&
+                confirmation.Contains("DESTINATION-ONLY CHANGES") && confirmation.Contains("Add: restore.cs") &&
+                !confirmation.Contains("replace.cs") && !confirmation.Contains("delete.cs") &&
+                confirmation.Contains("1 visible selected files, including 0 deletions") &&
                 !File.Exists(Path.Combine(azure, "src", "restore.cs")) &&
                 File.ReadAllText(Path.Combine(azure, "src", "replace.cs")) == "local edit",
-                "Confirmation warns and lists only selected visible forced files; cancellation writes nothing");
+                "Confirmation warns and lists only selected visible destination changes; cancellation writes nothing");
             Complete(() => window.ApplySelectedAsync(_ => true));
             Check(File.ReadAllText(Path.Combine(azure, "src", "restore.cs")) == "source" &&
                 File.ReadAllText(Path.Combine(azure, "src", "replace.cs")) == "local edit" &&
-                store.History().Single().Items.Single().ForcedFromSource,
-                "Apply restores only the authorized visible file using normal history");
+                File.Exists(Path.Combine(azure, "src", "delete.cs")) &&
+                store.History().Single().Items.Single().RelativePath == "restore.cs",
+                "Filtered Apply restores only the selected visible file using normal history");
             filter.Text = "";
-            Check(!Get("replace.cs").IsForceSyncEnabled && !Get("replace.cs").CanApply,
-                "Apply rescan resets remaining force permissions");
+            Check(Get("replace.cs").CanApply && !Get("replace.cs").IsSelected &&
+                Get("delete.cs").CanApply && !Get("delete.cs").IsSelected,
+                "Apply rescan preserves availability without automatically selecting remaining changes");
+            filter.Text = "delete.cs";
+            Click("SelectAllButton");
+            Complete(() => window.ApplySelectedAsync(message =>
+            {
+                Check(message.Contains("1 visible selected files, including 1 deletions"),
+                    "Ordinary deletion confirmation counts the selected Delete action");
+                return true;
+            }));
+            Check(!File.Exists(Path.Combine(azure, "src", "delete.cs")) &&
+                File.ReadAllText(Path.Combine(azure, "src", "replace.cs")) == "local edit" &&
+                File.ReadAllText(Path.Combine(azure, "src", "local-only.cs")) == "keep",
+                "Filtered Delete removes only the source-deleted file");
         }
         finally { window.Close(); }
     }

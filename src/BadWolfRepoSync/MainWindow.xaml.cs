@@ -422,9 +422,7 @@ public partial class MainWindow : Window
         int count = visible.Count(r => r.IsSelected && r.CanApply);
         int applicable = visible.Count(r => r.CanApply);
         int hiddenSelected = (plan?.Rows.Count(r => r.IsSelected && r.CanApply) ?? 0) - count;
-        int forcedSelected = visible.Count(r => r.IsSelected && r.IsForceSyncEnabled);
         SelectionSummary.Text = $"{count} / {applicable} selected" +
-            (forcedSelected > 0 ? $" · {forcedSelected} forced" : "") +
             (hiddenSelected > 0 ? $" · {hiddenSelected} hidden selected" : "");
         bool mirror = plan?.Direction == SyncDirection.AzureToGitHub;
         bool allVisible = plan != null && visible.Length == plan.Rows.Count;
@@ -453,7 +451,7 @@ public partial class MainWindow : Window
         PreviewSourceButton.IsEnabled = EditSourceButton.IsEnabled = row?.SourceHash != null;
         PreviewDestinationButton.IsEnabled = EditDestinationButton.IsEnabled = row?.DestinationHash != null;
         MergeButton.IsEnabled = plan?.Direction == SyncDirection.GitHubToAzure &&
-            row is { CanApply: true, IsForceSyncEnabled: false, SourceHash: not null, DestinationHash: not null, BaseHash: not null };
+            row is { CanApply: true, SourceHash: not null, DestinationHash: not null, BaseHash: not null };
         ClearMergeButton.IsEnabled = row?.MergedFile != null;
     }
 
@@ -467,42 +465,6 @@ public partial class MainWindow : Window
                 row.IsSelected = predicate(row);
         }
         finally { updatingSelection = false; UpdateSelectionSummary(); }
-    }
-
-    internal void ToggleForceSync(ChangeRow row)
-    {
-        if (busy || plan?.Direction != SyncDirection.GitHubToAzure ||
-            !VisibleRows().Contains(row) || !row.CanForceSync) return;
-        row.SetForceSync(!row.IsForceSyncEnabled);
-        UpdateSelectionSummary();
-    }
-
-    private void ChangesLoadingRow(object sender, DataGridRowEventArgs e)
-    {
-        if (e.Row.ContextMenu != null) return;
-
-        // Bind to the container's current item so a recycled/virtualized
-        // DataGridRow can never operate on its previous file.
-        var menu = new ContextMenu();
-        menu.SetBinding(FrameworkElement.DataContextProperty, new Binding(nameof(DataGridRow.Item)) { Source = e.Row });
-        var item = new MenuItem
-        {
-            Header = "Force sync from source",
-            IsCheckable = true,
-            ToolTip = "Explicitly allow this preserved file to be restored or replaced from the source. Uncheck to protect it again."
-        };
-        item.SetBinding(MenuItem.IsCheckedProperty, new Binding(nameof(ChangeRow.IsForceSyncEnabled)) { Mode = BindingMode.OneWay });
-        item.SetBinding(MenuItem.IsEnabledProperty, new Binding(nameof(ChangeRow.CanForceSync)) { FallbackValue = false });
-        item.Click += ToggleForceSyncFromMenu;
-        menu.Items.Add(item);
-        e.Row.ContextMenu = menu;
-    }
-
-    private void ToggleForceSyncFromMenu(object sender, RoutedEventArgs e)
-    {
-        // Use the clicked row, not the previously selected table item.
-        if (sender is MenuItem { DataContext: ChangeRow row })
-            ToggleForceSync(row);
     }
 
     private void SelectRecommended(object sender, RoutedEventArgs e) => SetSelection(r => r.Recommended);
@@ -525,15 +487,15 @@ public partial class MainWindow : Window
 
     private bool ConfirmApply(string message)
     {
-        if (!VisibleRows().Any(row => row.IsSelected && row.IsForceSyncEnabled))
+        if (!VisibleRows().Any(row => row.IsSelected && row.CanApply && row.Kind == ChangeKind.Preserved))
             return MessageBox.Show(this, message, Title, MessageBoxButton.YesNo, MessageBoxImage.Warning,
                 MessageBoxResult.No) == MessageBoxResult.Yes;
 
-        // A scrollable confirmation keeps every forced path visible/reviewable,
+        // A scrollable confirmation keeps every destination-only change reviewable,
         // even when a large selection would overflow a native message box.
         var dialog = new Window
         {
-            Owner = this, Title = "Confirm forced synchronization",
+            Owner = this, Title = "Confirm synchronization",
             Width = 760, Height = 480, MinWidth = 480, MinHeight = 300,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Style = (Style)FindResource("AppWindowStyle")
@@ -554,6 +516,7 @@ public partial class MainWindow : Window
         panel.Children.Add(new TextBox
         {
             Text = message, IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap,
+            VerticalContentAlignment = VerticalAlignment.Top,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
         });
@@ -571,14 +534,15 @@ public partial class MainWindow : Window
         if (mirror && (selected.Length != p.Rows.Count || p.Rows.Any(r => !r.CanApply || !r.IsSelected || r.MergedFile != null)))
             throw new InvalidOperationException("Full refresh requires every difference to be visible, applicable and selected, with no merge results. Clear the filter and review all files.");
         string message = $"{p.Direction}\nDestination: {p.Destination.Src}\n\n{selected.Length} visible selected files, including {selected.Count(r => r.SourceHash == null)} deletions.\nA backup will be created before changes.";
-        var forced = selected.Where(r => r.IsForceSyncEnabled).ToArray();
-        if (forced.Length > 0)
+        var destinationChanges = selected.Where(r => r.Kind == ChangeKind.Preserved).ToArray();
+        if (destinationChanges.Length > 0)
         {
-            message += "\n\nFORCE SYNC FROM SOURCE — WARNING\n" +
-                "This explicitly overrides preservation of local destination modifications or deletions. " +
-                "Existing destination contents will be replaced by the source version.\n" +
-                $"Source: {p.Source.Src}\n\nForced files ({forced.Length}):\n" +
-                string.Join("\n", forced.Select(r => $"{(r.DestinationHash == null ? "Restore (Add)" : "Replace")}: {r.RelativePath}"));
+            message += "\n\nDESTINATION-ONLY CHANGES — REVIEW\n" +
+                "Selected files include changes or deletions made only in the destination. " +
+                "Apply will restore missing files, replace destination contents with the source, " +
+                "or use the accepted merge result, according to each selected action.\n" +
+                $"Source: {p.Source.Src}\n\nFiles to review ({destinationChanges.Length}):\n" +
+                string.Join("\n", destinationChanges.Select(r => $"{r.Action}: {r.RelativePath}"));
         }
         message += "\n\nContinue?";
         if (!confirm(message)) return;
@@ -654,7 +618,7 @@ public partial class MainWindow : Window
     private async void Merge(object sender, RoutedEventArgs e) => await RunAsync(async () =>
     {
         var (p, r) = Selected();
-        if (p.Direction != SyncDirection.GitHubToAzure || !r.CanApply || r.IsForceSyncEnabled || r.SourceHash == null || r.DestinationHash == null || r.BaseHash == null)
+        if (p.Direction != SyncDirection.GitHubToAzure || !r.CanApply || r.SourceHash == null || r.DestinationHash == null || r.BaseHash == null)
             throw new InvalidOperationException("Three-way merge needs a common baseline and both existing files in GitHub → Azure mode.");
         string workspace = Path.Combine(store.Root, "merge", Guid.NewGuid().ToString("N"));
         string local = Snapshot(p.Destination, r.RelativePath, r.DestinationHash, workspace, "destination");
