@@ -250,20 +250,11 @@
                     </Grid>
                     <DataGrid x:Name="Changes" Grid.Row="2" AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False"
                               SelectionMode="Single" SelectionUnit="FullRow" IsReadOnly="False" HeadersVisibility="Column"
-                              MouseDoubleClick="GridDoubleClick" PreviewKeyDown="ChangesPreviewKeyDown" SelectionChanged="ChangesSelectionChanged">
+                              MouseDoubleClick="GridDoubleClick" PreviewKeyDown="ChangesPreviewKeyDown" SelectionChanged="ChangesSelectionChanged"
+                              LoadingRow="ChangesLoadingRow">
                         <DataGrid.RowStyle>
                             <Style TargetType="DataGridRow" BasedOn="{StaticResource {x:Type DataGridRow}}">
                                 <Setter Property="ToolTip" Value="{Binding Details}"/>
-                                <Setter Property="ContextMenu">
-                                    <Setter.Value>
-                                        <ContextMenu DataContext="{Binding PlacementTarget.Item, RelativeSource={RelativeSource Self}}">
-                                            <MenuItem Header="Force sync from source" IsCheckable="True"
-                                                      IsChecked="{Binding IsForceSyncEnabled, Mode=OneWay}"
-                                                      IsEnabled="{Binding CanForceSync}" Click="ToggleForceSyncFromMenu"
-                                                      ToolTip="Explicitly allow this preserved file to be restored or replaced from the source. Uncheck to protect it again."/>
-                                        </ContextMenu>
-                                    </Setter.Value>
-                                </Setter>
                             </Style>
                         </DataGrid.RowStyle>
                         <DataGrid.Columns>

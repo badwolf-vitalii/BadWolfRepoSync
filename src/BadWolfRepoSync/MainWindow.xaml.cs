@@ -477,6 +477,27 @@ public partial class MainWindow : Window
         UpdateSelectionSummary();
     }
 
+    private void ChangesLoadingRow(object sender, DataGridRowEventArgs e)
+    {
+        if (e.Row.ContextMenu != null) return;
+
+        // Bind to the container's current item so a recycled/virtualized
+        // DataGridRow can never operate on its previous file.
+        var menu = new ContextMenu();
+        menu.SetBinding(FrameworkElement.DataContextProperty, new Binding(nameof(DataGridRow.Item)) { Source = e.Row });
+        var item = new MenuItem
+        {
+            Header = "Force sync from source",
+            IsCheckable = true,
+            ToolTip = "Explicitly allow this preserved file to be restored or replaced from the source. Uncheck to protect it again."
+        };
+        item.SetBinding(MenuItem.IsCheckedProperty, new Binding(nameof(ChangeRow.IsForceSyncEnabled)) { Mode = BindingMode.OneWay });
+        item.SetBinding(MenuItem.IsEnabledProperty, new Binding(nameof(ChangeRow.CanForceSync)) { FallbackValue = false });
+        item.Click += ToggleForceSyncFromMenu;
+        menu.Items.Add(item);
+        e.Row.ContextMenu = menu;
+    }
+
     private void ToggleForceSyncFromMenu(object sender, RoutedEventArgs e)
     {
         // Use the clicked row, not the previously selected table item.
