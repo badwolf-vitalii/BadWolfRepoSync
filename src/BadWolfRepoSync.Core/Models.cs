@@ -50,8 +50,15 @@ public sealed class ChangeRow : INotifyPropertyChanged
     public string? SourceHash { get; init; }
     public string? DestinationHash { get; init; }
     public string? BaseHash { get; init; }
-    public bool CanApply { get; init; }
+    private bool canApply;
+    private bool forceSyncEnabled;
+    public bool CanApply { get => canApply || forceSyncEnabled; init => canApply = value; }
+    public bool CanForceSync => Kind == ChangeKind.Preserved && !canApply && SourceHash != null;
+    public bool IsForceSyncEnabled => forceSyncEnabled;
     public bool Recommended { get; init; }
+    public string DisplayReason => forceSyncEnabled ? "Force sync enabled. " + Reason : Reason;
+    public string Details => $"{DisplayReason}\nSource (Git-visible): {(SourceHash == null ? "Absent" : "Present")}\n" +
+        $"Destination (Git-visible): {(DestinationHash == null ? "Absent" : "Present")}";
     private bool selected;
     private string? mergedFile;
     private string? mergedHash;
@@ -64,9 +71,24 @@ public sealed class ChangeRow : INotifyPropertyChanged
     public string? MergedHash => mergedHash;
     public string Action => mergedFile != null ? "Merge result" :
         !CanApply ? "None" : SourceHash == null ? "Delete" : DestinationHash == null ? "Add" : "Replace";
+    public void SetForceSync(bool enabled)
+    {
+        if (enabled && !CanForceSync)
+            throw new InvalidOperationException("Force sync requires a preserved file with a source version.");
+        if (forceSyncEnabled == enabled) return;
+        forceSyncEnabled = enabled;
+        selected = enabled;
+        Notify(nameof(IsForceSyncEnabled));
+        Notify(nameof(CanApply));
+        Notify(nameof(Action));
+        Notify(nameof(DisplayReason));
+        Notify(nameof(Details));
+        Notify(nameof(IsSelected));
+    }
+
     public void SetMergeResult(string path, string hash)
     {
-        if (!CanApply || SourceHash == null || DestinationHash == null || BaseHash == null)
+        if (!canApply || SourceHash == null || DestinationHash == null || BaseHash == null)
             throw new InvalidOperationException("A three-way merge requires two files and a common base.");
         mergedFile = path;
         mergedHash = hash;
@@ -97,6 +119,7 @@ public sealed class TransactionItem
     public string? BeforeHash { get; set; }
     public string? AfterHash { get; set; }
     public string? PreviousBaseHash { get; set; }
+    public bool ForcedFromSource { get; set; }
 }
 
 public sealed class SyncTransaction
@@ -110,7 +133,8 @@ public sealed class SyncTransaction
     public SyncDirection Direction { get; set; }
     public string Status { get; set; } = "Prepared";
     public List<TransactionItem> Items { get; set; } = new();
-    public string Summary => $"{CreatedAt:yyyy-MM-dd HH:mm:ss} | {Direction} | {Items.Count} file(s) | {Status}";
+    public string Summary => $"{CreatedAt:yyyy-MM-dd HH:mm:ss} | {Direction} | {Items.Count} file(s) | {Status}" +
+        (Items.Any(item => item.ForcedFromSource) ? $" | {Items.Count(item => item.ForcedFromSource)} forced" : "");
 }
 
 public sealed class LocalStore

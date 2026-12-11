@@ -165,6 +165,7 @@ internal static class Program
             TestLastActiveProfile(root);
             TestStartupProfileSelection(root);
             TestFilteredSelection(root);
+            TestForceSyncSelection(root);
             TestKeyboardShortcuts(root);
             TestSingleInstanceActivation(root);
             Console.WriteLine("All WPF smoke checks passed.");
@@ -567,6 +568,103 @@ internal static class Program
                 !File.Exists(Path.Combine(github, "src", "visible-preserved.cs")), "Filtered mirror rejection makes no changes");
             filter.Text = "";
             Check(apply.IsEnabled, "Clearing the filter restores full refresh availability");
+        }
+        finally { window.Close(); }
+    }
+
+    private static void TestForceSyncSelection(string root)
+    {
+        string github = Path.Combine(root, "force ui github");
+        string azure = Path.Combine(root, "force ui azure");
+        foreach (string repo in new[] { github, azure })
+        {
+            Directory.CreateDirectory(Path.Combine(repo, "src"));
+            Git(repo, "init", "-b", "main");
+            Git(repo, "config", "user.email", "test@example.invalid");
+            Git(repo, "config", "user.name", "Test");
+            Git(repo, "config", "core.autocrlf", "false");
+            File.WriteAllText(Path.Combine(repo, "src", "restore.cs"), "source");
+            File.WriteAllText(Path.Combine(repo, "src", "replace.cs"), "source");
+            Git(repo, "add", ".");
+            Git(repo, "commit", "-m", "initial");
+        }
+        var store = new LocalStore(Path.Combine(root, "force-ui-store"));
+        var profile = new ProjectProfile { Name = "Force UI fixture", GitHubPath = github, AzurePath = azure };
+        store.SaveSettings(new AppSettings { Profiles = new() { profile }, LastProfileId = profile.Id });
+        var window = new MainWindow(store);
+        var table = Find<DataGrid>(window, "Changes");
+        var filter = Find<TextBox>(window, "Filter");
+        var apply = Find<Button>(window, "ApplyButton");
+        void Scan() => Complete(() => window.Scan(SyncDirection.GitHubToAzure));
+        ChangeRow Get(string path) => ((IEnumerable<ChangeRow>)table.ItemsSource).Single(r => r.RelativePath == path);
+        void Click(string name) => Find<Button>(window, name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
+        try
+        {
+            window.Show();
+            Scan();
+            File.Delete(Path.Combine(azure, "src", "restore.cs"));
+            File.WriteAllText(Path.Combine(azure, "src", "replace.cs"), "local edit");
+            File.WriteAllText(Path.Combine(azure, "src", "local-only.cs"), "keep");
+            Scan();
+            var restore = Get("restore.cs");
+            var replace = Get("replace.cs");
+            var localOnly = Get("local-only.cs");
+            Click("SelectSafeButton");
+            Click("SelectAllButton");
+            Check(!apply.IsEnabled && !restore.IsSelected && !replace.IsSelected,
+                "UI bulk selection leaves protected rows unavailable");
+
+            MenuItem ForceMenu(ChangeRow row)
+            {
+                table.ScrollIntoView(row);
+                window.UpdateLayout();
+                var container = table.ItemContainerGenerator.ContainerFromItem(row) as DataGridRow
+                    ?? throw new InvalidOperationException("Row container unavailable");
+                var menu = container.ContextMenu ?? throw new InvalidOperationException("Missing row context menu");
+                menu.PlacementTarget = container;
+                Complete(async () => { await Dispatcher.Yield(DispatcherPriority.ApplicationIdle); });
+                var item = (MenuItem)menu.Items[0];
+                Check(ReferenceEquals(item.DataContext, row), "Context menu targets " + row.RelativePath);
+                return item;
+            }
+
+            table.SelectedItem = localOnly;
+            var restoreMenu = ForceMenu(restore);
+            Check(restoreMenu.IsEnabled && !restoreMenu.IsChecked, "Force sync context menu is available for a restorable row");
+            restoreMenu.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Check(restore.IsSelected && restore.IsForceSyncEnabled && restore.Action == "Add" &&
+                !localOnly.IsForceSyncEnabled && restoreMenu.IsChecked && apply.IsEnabled,
+                "Context menu authorizes the clicked row rather than the previous selection");
+            restoreMenu.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Check(!restore.CanApply && !restore.IsSelected && !apply.IsEnabled, "Context menu revokes force authorization");
+            restoreMenu.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+
+            Check(!ForceMenu(localOnly).IsEnabled, "Destination-only row has no force action");
+            ForceMenu(replace).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            table.SelectedItem = replace;
+            Check(replace.IsSelected && replace.Action == "Replace" &&
+                !Find<Button>(window, "MergeButton").IsEnabled, "Forced replacement cannot be merged");
+            Check(Find<TextBlock>(window, "SelectionSummary").Text.Contains("2 forced"),
+                "Selection summary shows explicitly forced files");
+
+            filter.Text = "restore";
+            string? confirmation = null;
+            Complete(() => window.ApplySelectedAsync(message => { confirmation = message; return false; }));
+            Check(confirmation != null && confirmation.Contains("GitHubToAzure") &&
+                confirmation.Contains("FORCE SYNC FROM SOURCE") && confirmation.Contains("Restore (Add): restore.cs") &&
+                !confirmation.Contains("replace.cs") &&
+                !File.Exists(Path.Combine(azure, "src", "restore.cs")) &&
+                File.ReadAllText(Path.Combine(azure, "src", "replace.cs")) == "local edit",
+                "Confirmation warns and lists only selected visible forced files; cancellation writes nothing");
+            Complete(() => window.ApplySelectedAsync(_ => true));
+            Check(File.ReadAllText(Path.Combine(azure, "src", "restore.cs")) == "source" &&
+                File.ReadAllText(Path.Combine(azure, "src", "replace.cs")) == "local edit" &&
+                store.History().Single().Items.Single().ForcedFromSource,
+                "Apply restores only the authorized visible file using normal history");
+            filter.Text = "";
+            Check(!Get("replace.cs").IsForceSyncEnabled && !Get("replace.cs").CanApply,
+                "Apply rescan resets remaining force permissions");
         }
         finally { window.Close(); }
     }

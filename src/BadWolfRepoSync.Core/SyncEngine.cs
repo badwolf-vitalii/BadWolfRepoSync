@@ -105,7 +105,9 @@ public sealed class SyncEngine
             }
             else if (sh == bh)
             {
-                Add(ChangeKind.Preserved, "Only Azure changed; preserve it.", false);
+                Add(ChangeKind.Preserved, dh == null
+                    ? "Deleted only in Azure; source exists. Preserve the deletion."
+                    : "Modified only in Azure; preserve destination changes.", false);
             }
             else if (dh == bh)
             {
@@ -122,7 +124,10 @@ public sealed class SyncEngine
 
     private static bool SameRow(ChangeRow a, ChangeRow b) => a.RelativePath == b.RelativePath &&
         a.SourceHash == b.SourceHash && a.DestinationHash == b.DestinationHash &&
-        a.BaseHash == b.BaseHash && a.Kind == b.Kind && b.CanApply;
+        a.BaseHash == b.BaseHash && a.Kind == b.Kind &&
+        (a.IsForceSyncEnabled
+            ? a.CanForceSync && b.CanForceSync && a.SourceHash != null && a.MergedFile == null
+            : b.CanApply);
 
     public async Task<SyncTransaction> ApplyAsync(ProjectProfile profile, ScanPlan plan, IReadOnlyList<ChangeRow> selection)
     {
@@ -131,7 +136,7 @@ public sealed class SyncEngine
             selection.Select(r => r.RelativePath).Distinct(StringComparer.OrdinalIgnoreCase).Count() != selection.Count)
             throw new InvalidOperationException("Invalid or outdated selection; scan again.");
         if (plan.Direction == SyncDirection.AzureToGitHub &&
-            (selection.Count != plan.Rows.Count || plan.Rows.Any(r => !r.CanApply || r.MergedFile != null)))
+            (selection.Count != plan.Rows.Count || plan.Rows.Any(r => !r.CanApply || r.MergedFile != null || r.IsForceSyncEnabled)))
             throw new InvalidOperationException("Full refresh requires all differences to be applicable and included, with no merge results.");
         var pair = await ReadPair(profile);
         if (pair.Key != plan.Pair.Key) throw new InvalidOperationException("Repository roots or branches changed; scan again.");
@@ -167,7 +172,8 @@ public sealed class SyncEngine
                 {
                     RelativePath = row.RelativePath, BeforeHash = row.DestinationHash,
                     AfterHash = row.MergedFile != null ? row.MergedHash : row.SourceHash,
-                    PreviousBaseHash = baseline.GetValueOrDefault(row.RelativePath)
+                    PreviousBaseHash = baseline.GetValueOrDefault(row.RelativePath),
+                    ForcedFromSource = row.IsForceSyncEnabled
                 };
                 if (row.MergedFile != null && item.AfterHash == null) throw new InvalidOperationException("Invalid merge result.");
                 string from = SafeFiles.Resolve(source.Src, row.RelativePath);

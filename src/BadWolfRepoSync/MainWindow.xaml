@@ -251,6 +251,21 @@
                     <DataGrid x:Name="Changes" Grid.Row="2" AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False"
                               SelectionMode="Single" SelectionUnit="FullRow" IsReadOnly="False" HeadersVisibility="Column"
                               MouseDoubleClick="GridDoubleClick" PreviewKeyDown="ChangesPreviewKeyDown" SelectionChanged="ChangesSelectionChanged">
+                        <DataGrid.RowStyle>
+                            <Style TargetType="DataGridRow" BasedOn="{StaticResource {x:Type DataGridRow}}">
+                                <Setter Property="ToolTip" Value="{Binding Details}"/>
+                                <Setter Property="ContextMenu">
+                                    <Setter.Value>
+                                        <ContextMenu DataContext="{Binding PlacementTarget.Item, RelativeSource={RelativeSource Self}}">
+                                            <MenuItem Header="Force sync from source" IsCheckable="True"
+                                                      IsChecked="{Binding IsForceSyncEnabled, Mode=OneWay}"
+                                                      IsEnabled="{Binding CanForceSync}" Click="ToggleForceSyncFromMenu"
+                                                      ToolTip="Explicitly allow this preserved file to be restored or replaced from the source. Uncheck to protect it again."/>
+                                        </ContextMenu>
+                                    </Setter.Value>
+                                </Setter>
+                            </Style>
+                        </DataGrid.RowStyle>
                         <DataGrid.Columns>
                             <DataGridTemplateColumn Header="Apply" Width="56" CanUserSort="False">
                                 <DataGridTemplateColumn.CellTemplate>
@@ -271,7 +286,13 @@
                             </DataGridTemplateColumn>
                             <DataGridTextColumn Header="Action" Binding="{Binding Action}" Width="96" IsReadOnly="True" ElementStyle="{StaticResource GridTextStyle}"/>
                             <DataGridTextColumn Header="Relative path (src)" Binding="{Binding RelativePath}" Width="1.5*" MinWidth="160" IsReadOnly="True" ElementStyle="{StaticResource GridTextStyle}"/>
-                            <DataGridTextColumn Header="Reason" Binding="{Binding Reason}" Width="*" MinWidth="180" IsReadOnly="True" ElementStyle="{StaticResource GridTextStyle}"/>
+                            <DataGridTextColumn Header="Reason" Binding="{Binding DisplayReason}" SortMemberPath="Reason" Width="*" MinWidth="180" IsReadOnly="True">
+                                <DataGridTextColumn.ElementStyle>
+                                    <Style TargetType="TextBlock" BasedOn="{StaticResource GridTextStyle}">
+                                        <Setter Property="ToolTip" Value="{Binding Details}"/>
+                                    </Style>
+                                </DataGridTextColumn.ElementStyle>
+                            </DataGridTextColumn>
                         </DataGrid.Columns>
                     </DataGrid>
                     <Border Grid.Row="3" BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,1,0,0" Padding="8,5,4,2">
