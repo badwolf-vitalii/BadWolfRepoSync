@@ -483,8 +483,47 @@ public partial class MainWindow : Window
     }
 
     private async void Apply(object sender, RoutedEventArgs e) =>
-        await RunAsync(() => ApplySelectedAsync(message =>
-            MessageBox.Show(this, message, Title, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes));
+        await RunAsync(() => ApplySelectedAsync(ConfirmApply));
+
+    private bool ConfirmApply(string message)
+    {
+        if (!VisibleRows().Any(row => row.IsSelected && row.CanApply && row.Kind == ChangeKind.Preserved))
+            return MessageBox.Show(this, message, Title, MessageBoxButton.YesNo, MessageBoxImage.Warning,
+                MessageBoxResult.No) == MessageBoxResult.Yes;
+
+        // A scrollable confirmation keeps every destination-only change reviewable,
+        // even when a large selection would overflow a native message box.
+        var dialog = new Window
+        {
+            Owner = this, Title = "Confirm synchronization",
+            Width = 760, Height = 480, MinWidth = 480, MinHeight = 300,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Style = (Style)FindResource("AppWindowStyle")
+        };
+        var panel = new DockPanel { Margin = new Thickness(18) };
+        var footer = new StackPanel
+        {
+            Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(0, 12, 0, 0)
+        };
+        var apply = new Button { Content = "Apply selected changes", Style = (Style)FindResource("PrimaryButtonStyle") };
+        var cancel = new Button { Content = "Cancel", IsCancel = true, IsDefault = true, Margin = new Thickness(8, 0, 0, 0) };
+        apply.Click += (_, _) => dialog.DialogResult = true;
+        footer.Children.Add(apply);
+        footer.Children.Add(cancel);
+        DockPanel.SetDock(footer, Dock.Bottom);
+        panel.Children.Add(footer);
+        panel.Children.Add(new TextBox
+        {
+            Text = message, IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap,
+            VerticalContentAlignment = VerticalAlignment.Top,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+        });
+        dialog.Content = panel;
+        dialog.Loaded += (_, _) => cancel.Focus();
+        return dialog.ShowDialog() == true;
+    }
 
     internal async Task ApplySelectedAsync(Func<string, bool> confirm)
     {
@@ -494,7 +533,18 @@ public partial class MainWindow : Window
         bool mirror = p.Direction == SyncDirection.AzureToGitHub;
         if (mirror && (selected.Length != p.Rows.Count || p.Rows.Any(r => !r.CanApply || !r.IsSelected || r.MergedFile != null)))
             throw new InvalidOperationException("Full refresh requires every difference to be visible, applicable and selected, with no merge results. Clear the filter and review all files.");
-        string message = $"{p.Direction}\nDestination: {p.Destination.Src}\n\n{selected.Length} visible selected files, including {selected.Count(r => r.SourceHash == null)} deletions.\nA backup will be created before changes.\n\nContinue?";
+        string message = $"{p.Direction}\nDestination: {p.Destination.Src}\n\n{selected.Length} visible selected files, including {selected.Count(r => r.SourceHash == null)} deletions.\nA backup will be created before changes.";
+        var destinationChanges = selected.Where(r => r.Kind == ChangeKind.Preserved).ToArray();
+        if (destinationChanges.Length > 0)
+        {
+            message += "\n\nDESTINATION-ONLY CHANGES — REVIEW\n" +
+                "Selected files include changes or deletions made only in the destination. " +
+                "Apply will restore missing files, replace destination contents with the source, " +
+                "or use the accepted merge result, according to each selected action.\n" +
+                $"Source: {p.Source.Src}\n\nFiles to review ({destinationChanges.Length}):\n" +
+                string.Join("\n", destinationChanges.Select(r => $"{r.Action}: {r.RelativePath}"));
+        }
+        message += "\n\nContinue?";
         if (!confirm(message)) return;
         var transaction = await engine.ApplyAsync(Current(), p, selected);
         await Scan(p.Direction);

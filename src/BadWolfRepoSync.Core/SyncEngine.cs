@@ -105,7 +105,12 @@ public sealed class SyncEngine
             }
             else if (sh == bh)
             {
-                Add(ChangeKind.Preserved, "Only Azure changed; preserve it.", false);
+                // The source still matches the common baseline. Do not select
+                // destination-only changes automatically, but allow an explicit
+                // restore, replacement or merge through the ordinary selection.
+                Add(ChangeKind.Preserved, dh == null
+                    ? "Deleted only in Azure; select to restore from GitHub."
+                    : "Modified only in Azure; review before replacing or merging.", true);
             }
             else if (dh == bh)
             {

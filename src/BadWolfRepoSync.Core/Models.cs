@@ -52,6 +52,8 @@ public sealed class ChangeRow : INotifyPropertyChanged
     public string? BaseHash { get; init; }
     public bool CanApply { get; init; }
     public bool Recommended { get; init; }
+    public string Details => $"{Reason}\nSource (Git-visible): {(SourceHash == null ? "Absent" : "Present")}\n" +
+        $"Destination (Git-visible): {(DestinationHash == null ? "Absent" : "Present")}";
     private bool selected;
     private string? mergedFile;
     private string? mergedHash;
